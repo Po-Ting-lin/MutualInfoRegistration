@@ -16,8 +16,8 @@ find_package(OpenCV REQUIRED)
 # Find OpenMP
 find_package(OpenMP REQUIRED)
 
-set(CMAKE_CXX_STANDARD 14)
-set(CMAKE_CUDA_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CUDA_STANDARD 17)
 
 # Helper to find source files (or list them explicitly)
 set(SOURCES 
@@ -35,7 +35,7 @@ add_executable(MutualInfoRegistration ${SOURCES})
 set_target_properties(${PROJECT_NAME} PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
     CUDA_RESOLVE_DEVICE_SYMBOLS ON
-    CXX_STANDARD 14
+    CXX_STANDARD 17
 )
 
 # Compile Options: -G (device debug), -g (host debug)
