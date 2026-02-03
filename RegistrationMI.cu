@@ -56,17 +56,17 @@ __global__ void jointIntensityMappingROIKernel(const uchar* fullImgA, const ucha
 
 MutualInformationCUDA::MutualInformationCUDA(int w, int h) : width(w), height(h), totalPixels(w * h) {
     // ... (existing allocations) ...
-    cudaMalloc(&d_imgA, totalPixels * sizeof(uchar));
-    cudaMalloc(&d_imgB, totalPixels * sizeof(uchar));
+    Check(cudaMalloc(&d_imgA, totalPixels * sizeof(uchar)));
+    Check(cudaMalloc(&d_imgB, totalPixels * sizeof(uchar)));
     // ...
-    cudaMalloc(&d_J, totalPixels * sizeof(unsigned short));
-    cudaMalloc(&d_J_aux, totalPixels * sizeof(unsigned short));
-    cudaMalloc(&d_unique_keys, totalPixels * sizeof(unsigned short));
-    cudaMalloc(&d_counts, totalPixels * sizeof(int));
-    cudaMalloc(&d_num_runs, sizeof(int));
-    cudaMalloc(&d_entropy_terms, totalPixels * sizeof(float));
-    cudaMalloc(&d_entropy_result, sizeof(float));
-    cudaMallocHost(&h_entropy_result, sizeof(float));
+    Check(cudaMalloc(&d_J, totalPixels * sizeof(unsigned short)));
+    Check(cudaMalloc(&d_J_aux, totalPixels * sizeof(unsigned short)));
+    Check(cudaMalloc(&d_unique_keys, totalPixels * sizeof(unsigned short)));
+    Check(cudaMalloc(&d_counts, totalPixels * sizeof(int)));
+    Check(cudaMalloc(&d_num_runs, sizeof(int)));
+    Check(cudaMalloc(&d_entropy_terms, totalPixels * sizeof(float)));
+    Check(cudaMalloc(&d_entropy_result, sizeof(float)));
+    Check(cudaMallocHost(&h_entropy_result, sizeof(float)));
 
     // Determine temporary storage
     size_t temp_bytes_sort = 0;
@@ -84,38 +84,38 @@ MutualInformationCUDA::MutualInformationCUDA(int w, int h) : width(w), height(h)
     if (temp_bytes_rle > temp_storage_bytes) temp_storage_bytes = temp_bytes_rle;
     if (temp_bytes_reduce > temp_storage_bytes) temp_storage_bytes = temp_bytes_reduce;
     
-    cudaMalloc(&d_temp_storage, temp_storage_bytes);
+    Check(cudaMalloc(&d_temp_storage, temp_storage_bytes));
 }
 
 MutualInformationCUDA::~MutualInformationCUDA() {
-    if (d_imgA) cudaFree(d_imgA);
-    if (d_imgB) cudaFree(d_imgB);
-    if (d_full_imgA) cudaFree(d_full_imgA);
-    if (d_full_imgB) cudaFree(d_full_imgB);
-    if (d_J) cudaFree(d_J);
-    if (d_J_aux) cudaFree(d_J_aux);
-    if (d_unique_keys) cudaFree(d_unique_keys);
-    if (d_counts) cudaFree(d_counts);
-    if (d_num_runs) cudaFree(d_num_runs);
-    if (d_entropy_terms) cudaFree(d_entropy_terms);
-    if (d_entropy_result) cudaFree(d_entropy_result);
-    if (d_temp_storage) cudaFree(d_temp_storage);
-    if (h_entropy_result) cudaFreeHost(h_entropy_result);
+    if (d_imgA) Check(cudaFree(d_imgA));
+    if (d_imgB) Check(cudaFree(d_imgB));
+    if (d_full_imgA) Check(cudaFree(d_full_imgA));
+    if (d_full_imgB) Check(cudaFree(d_full_imgB));
+    if (d_J) Check(cudaFree(d_J));
+    if (d_J_aux) Check(cudaFree(d_J_aux));
+    if (d_unique_keys) Check(cudaFree(d_unique_keys));
+    if (d_counts) Check(cudaFree(d_counts));
+    if (d_num_runs) Check(cudaFree(d_num_runs));
+    if (d_entropy_terms) Check(cudaFree(d_entropy_terms));
+    if (d_entropy_result) Check(cudaFree(d_entropy_result));
+    if (d_temp_storage) Check(cudaFree(d_temp_storage));
+    if (h_entropy_result) Check(cudaFreeHost(h_entropy_result));
 }
 
 void MutualInformationCUDA::uploadFullImages(const uchar* fullImgA, const uchar* fullImgB, int fullW, int fullH, cudaStream_t stream) {
     if (fullWidth != fullW || fullHeight != fullH) {
-        if (d_full_imgA) cudaFree(d_full_imgA);
-        if (d_full_imgB) cudaFree(d_full_imgB);
+        if (d_full_imgA) Check(cudaFree(d_full_imgA));
+        if (d_full_imgB) Check(cudaFree(d_full_imgB));
         
         fullWidth = fullW;
         fullHeight = fullH;
-        cudaMalloc(&d_full_imgA, fullWidth * fullHeight * sizeof(uchar));
-        cudaMalloc(&d_full_imgB, fullWidth * fullHeight * sizeof(uchar));
+        Check(cudaMalloc(&d_full_imgA, fullWidth * fullHeight * sizeof(uchar)));
+        Check(cudaMalloc(&d_full_imgB, fullWidth * fullHeight * sizeof(uchar)));
     }
     
-    cudaMemcpyAsync(d_full_imgA, fullImgA, fullWidth * fullHeight * sizeof(uchar), cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(d_full_imgB, fullImgB, fullWidth * fullHeight * sizeof(uchar), cudaMemcpyHostToDevice, stream);
+    Check(cudaMemcpyAsync(d_full_imgA, fullImgA, fullWidth * fullHeight * sizeof(uchar), cudaMemcpyHostToDevice, stream));
+    Check(cudaMemcpyAsync(d_full_imgB, fullImgB, fullWidth * fullHeight * sizeof(uchar), cudaMemcpyHostToDevice, stream));
 }
 
 void MutualInformationCUDA::computeFromROIAsync(int xA, int yA, int xB, int yB, cudaStream_t stream) {
@@ -160,7 +160,7 @@ void MutualInformationCUDA::computeFromROIAsync(int xA, int yA, int xB, int yB, 
     );
 
     // 6. Copy Result (Async D2H)
-    cudaMemcpyAsync(h_entropy_result, d_entropy_result, sizeof(float), cudaMemcpyDeviceToHost, stream);
+    Check(cudaMemcpyAsync(h_entropy_result, d_entropy_result, sizeof(float), cudaMemcpyDeviceToHost, stream));
 }
 
 float MutualInformationCUDA::getLastResult() const {
@@ -169,15 +169,15 @@ float MutualInformationCUDA::getLastResult() const {
 
 float MutualInformationCUDA::computeFromROI(int xA, int yA, int xB, int yB, cudaStream_t stream) {
     computeFromROIAsync(xA, yA, xB, yB, stream);
-    cudaStreamSynchronize(stream);
+    Check(cudaStreamSynchronize(stream));
     return getLastResult();
 }
 
 float MutualInformationCUDA::compute(const uchar* imgA, const uchar* imgB, cudaStream_t stream) {
     // ... (existing implementation) ...
     // 1. Copy data to pre-allocated device memory
-    cudaMemcpyAsync(d_imgA, imgA, totalPixels * sizeof(uchar), cudaMemcpyHostToDevice, stream);
-    cudaMemcpyAsync(d_imgB, imgB, totalPixels * sizeof(uchar), cudaMemcpyHostToDevice, stream);
+    Check(cudaMemcpyAsync(d_imgA, imgA, totalPixels * sizeof(uchar), cudaMemcpyHostToDevice, stream));
+    Check(cudaMemcpyAsync(d_imgB, imgB, totalPixels * sizeof(uchar), cudaMemcpyHostToDevice, stream));
 
     // 2. Joint Intensity Mapping
     int threadsPerBlock = 256;
@@ -225,8 +225,8 @@ float MutualInformationCUDA::compute(const uchar* imgA, const uchar* imgB, cudaS
         stream
     );
 
-    cudaMemcpyAsync(h_entropy_result, d_entropy_result, sizeof(float), cudaMemcpyDeviceToHost, stream);
-    cudaStreamSynchronize(stream);
+    Check(cudaMemcpyAsync(h_entropy_result, d_entropy_result, sizeof(float), cudaMemcpyDeviceToHost, stream));
+    Check(cudaStreamSynchronize(stream));
 
     return -(*h_entropy_result);
 }

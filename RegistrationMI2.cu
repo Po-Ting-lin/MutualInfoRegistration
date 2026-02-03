@@ -1,4 +1,5 @@
 #include "RegistrationMI2.h"
+#include "cudaHelper.h"
 #include <cub/cub.cuh>
 #include <stdio.h>
 
@@ -114,10 +115,10 @@ MutualInformationCUDA2::MutualInformationCUDA2(int sDim)
     : searchDim(sDim), numBins(256), maxMI(-1e9), bestX(0), bestY(0) 
 {
     size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(float);
-    cudaMalloc(&d_histogramBuffer, histSize);
-    cudaMemset(d_histogramBuffer, 0, histSize); 
+    Check(cudaMalloc(&d_histogramBuffer, histSize));
+    Check(cudaMemset(d_histogramBuffer, 0, histSize)); 
     
-    cudaMalloc(&d_entropyBuffer, searchDim * searchDim * sizeof(float));
+    Check(cudaMalloc(&d_entropyBuffer, searchDim * searchDim * sizeof(float)));
     
     // Allocate Temp Storage for ArgMax
     cub::KeyValuePair<int, float>* d_out = nullptr;
@@ -125,15 +126,15 @@ MutualInformationCUDA2::MutualInformationCUDA2(int sDim)
                               d_entropyBuffer, d_out, 
                               searchDim * searchDim);
                               
-    cudaMalloc(&d_temp_storage, temp_storage_bytes);
-    cudaMalloc(&d_argmax_out, sizeof(cub::KeyValuePair<int, float>));
+    Check(cudaMalloc(&d_temp_storage, temp_storage_bytes));
+    Check(cudaMalloc(&d_argmax_out, sizeof(cub::KeyValuePair<int, float>)));
 }
 
 MutualInformationCUDA2::~MutualInformationCUDA2() {
-    cudaFree(d_histogramBuffer);
-    cudaFree(d_entropyBuffer);
-    cudaFree(d_temp_storage);
-    cudaFree(d_argmax_out);
+    Check(cudaFree(d_histogramBuffer));
+    Check(cudaFree(d_entropyBuffer));
+    Check(cudaFree(d_temp_storage));
+    Check(cudaFree(d_argmax_out));
 }
 
 void MutualInformationCUDA2::compute(const uchar* d_fullImgA, const uchar* d_fullImgB, 
@@ -144,7 +145,7 @@ void MutualInformationCUDA2::compute(const uchar* d_fullImgA, const uchar* d_ful
 {
     // Clear Histogram
     size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(float);
-    cudaMemsetAsync(d_histogramBuffer, 0, histSize, stream);
+    Check(cudaMemsetAsync(d_histogramBuffer, 0, histSize, stream));
     
     // 1. Compute Histograms
     dim3 block(HIST_BLOCK_DIM_X, HIST_BLOCK_DIM_Y);
@@ -179,8 +180,8 @@ void MutualInformationCUDA2::compute(const uchar* d_fullImgA, const uchar* d_ful
     
     // Copy result back
     cub::KeyValuePair<int, float> hostRes;
-    cudaMemcpyAsync(&hostRes, d_out_ptr, sizeof(hostRes), cudaMemcpyDeviceToHost, stream);
-    cudaStreamSynchronize(stream); 
+    Check(cudaMemcpyAsync(&hostRes, d_out_ptr, sizeof(hostRes), cudaMemcpyDeviceToHost, stream));
+    Check(cudaStreamSynchronize(stream)); 
 
     
     maxMI = hostRes.value; 

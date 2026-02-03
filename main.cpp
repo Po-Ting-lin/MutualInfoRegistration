@@ -48,8 +48,8 @@ int main(int argc, char** argv) {
     uchar* ptrA_crop = nullptr;
     uchar* ptrB_crop = nullptr;
     
-    cudaMallocHost((void**)&ptrA_crop, cropPixels * sizeof(uchar));
-    cudaMallocHost((void**)&ptrB_crop, cropPixels * sizeof(uchar));
+    Check(cudaMallocHost((void**)&ptrA_crop, cropPixels * sizeof(uchar)));
+    Check(cudaMallocHost((void**)&ptrB_crop, cropPixels * sizeof(uchar)));
 
     // Define ROI for Template (ImgA) - Fixed at Center/Margin
     cv::Rect roiA(margin, margin, cropSize, cropSize);
@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
     std::vector<MutualInformationCUDA*> solvers;
     
     for (int i = 0; i < NUM_STREAMS; ++i) {
-        cudaStreamCreate(&streams[i]);
+        Check(cudaStreamCreate(&streams[i]));
         solvers.push_back(new MutualInformationCUDA(cropSize, cropSize));
     }
 
@@ -112,8 +112,8 @@ int main(int argc, char** argv) {
     int fullImgPixels = imageSize * imageSize;
     uchar* ptrA_full = nullptr;
     uchar* ptrB_full = nullptr;
-    cudaMallocHost((void**)&ptrA_full, fullImgPixels * sizeof(uchar));
-    cudaMallocHost((void**)&ptrB_full, fullImgPixels * sizeof(uchar));
+    Check(cudaMallocHost((void**)&ptrA_full, fullImgPixels * sizeof(uchar)));
+    Check(cudaMallocHost((void**)&ptrB_full, fullImgPixels * sizeof(uchar)));
     
     // Ensure continuity and copy
     if (!matA_full.isContinuous()) matA_full = matA_full.clone();
@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
         
         // 1. Collect Valid Result from Previous Iteration (Round-Robin)
         if (i >= NUM_STREAMS) {
-            cudaStreamSynchronize(streams[sid]);
+            Check(cudaStreamSynchronize(streams[sid]));
             float res = solvers[sid]->getLastResult();
             
             // Map back to coordinates
@@ -180,7 +180,7 @@ int main(int argc, char** argv) {
         if (pending_job_idx >= 0) { // Safety for very small searchDim
              int sid = pending_job_idx % NUM_STREAMS;
              
-             cudaStreamSynchronize(streams[sid]);
+             Check(cudaStreamSynchronize(streams[sid]));
              float res = solvers[sid]->getLastResult();
              
              int p_dy = pending_job_idx / searchDim;
@@ -206,12 +206,12 @@ int main(int argc, char** argv) {
     
     // Cleanup Loop
     for(auto* s : solvers) delete s;
-    for(auto s : streams) cudaStreamDestroy(s);
+    for(auto s : streams) Check(cudaStreamDestroy(s));
     
     // (Other cleanup already present: cudaFreeHost...)
     // Note: Replaced block includes cleanup.
-    cudaFreeHost(ptrA_crop);
-    cudaFreeHost(ptrB_crop);
+    Check(cudaFreeHost(ptrA_crop));
+    Check(cudaFreeHost(ptrB_crop));
     // ptrA_full/ptrB_full handled in next block? no main.cpp structure check.
     // The previous code had free(ptrA/B_full) at end.
     // I need to ensure they are freed.
@@ -220,23 +220,23 @@ int main(int argc, char** argv) {
     MutualInformationCUDA2 mi2(searchDim);
     
     cudaStream_t stream2;
-    cudaStreamCreate(&stream2);
+    Check(cudaStreamCreate(&stream2));
     
     // Upload Data for Method 2
     uchar* d_m2_imgA = nullptr;
     uchar* d_m2_imgB = nullptr;
-    cudaMalloc(&d_m2_imgA, fullImgPixels);
-    cudaMalloc(&d_m2_imgB, fullImgPixels);
-    cudaMemcpyAsync(d_m2_imgA, ptrA_full, fullImgPixels, cudaMemcpyHostToDevice, stream2);
-    cudaMemcpyAsync(d_m2_imgB, ptrB_full, fullImgPixels, cudaMemcpyHostToDevice, stream2);
-    cudaStreamSynchronize(stream2); // Wait for upload before timing search?
+    Check(cudaMalloc(&d_m2_imgA, fullImgPixels));
+    Check(cudaMalloc(&d_m2_imgB, fullImgPixels));
+    Check(cudaMemcpyAsync(d_m2_imgA, ptrA_full, fullImgPixels, cudaMemcpyHostToDevice, stream2));
+    Check(cudaMemcpyAsync(d_m2_imgB, ptrB_full, fullImgPixels, cudaMemcpyHostToDevice, stream2));
+    Check(cudaStreamSynchronize(stream2)); // Wait for upload before timing search?
     
     auto startSearchGPU2 = std::chrono::high_resolution_clock::now();
     
     // Run Search (One Call)
     mi2.compute(d_m2_imgA, d_m2_imgB, imageSize, imageSize, cropSize, cropSize, margin, stream2);
     
-    cudaStreamSynchronize(stream2);
+    Check(cudaStreamSynchronize(stream2));
     auto endSearchGPU2 = std::chrono::high_resolution_clock::now();
     double totalTimeGPU2 = std::chrono::duration<double, std::milli>(endSearchGPU2 - startSearchGPU2).count();
     
@@ -250,13 +250,13 @@ int main(int argc, char** argv) {
     // std::cout << "Speedup (vs Sort): " << totalTimeGPU / totalTimeGPU2 << "x" << std::endl;
 
     // Cleanup Method 2
-    cudaStreamDestroy(stream2);
-    cudaFree(d_m2_imgA);
-    cudaFree(d_m2_imgB);
+    Check(cudaStreamDestroy(stream2));
+    Check(cudaFree(d_m2_imgA));
+    Check(cudaFree(d_m2_imgB));
     
     // Final Cleanup (Moved from above)
-    cudaFreeHost(ptrA_full);
-    cudaFreeHost(ptrB_full);
+    Check(cudaFreeHost(ptrA_full));
+    Check(cudaFreeHost(ptrB_full));
     
     std::cout << "------------------------------------------------" << std::endl;
     std::cout << "------------------------------------------------" << std::endl;
@@ -281,14 +281,5 @@ int main(int argc, char** argv) {
     } else {
         std::cout << "  [FAIL] Method 2 mismatch!" << std::endl;
     }
-
-    // Stream destroyed above
-    // cudaStreamDestroy(stream);
-    cudaFreeHost(ptrB_crop);
-    cudaFreeHost(ptrA_full);
-    cudaFreeHost(ptrB_full);
-    cudaFree(d_m2_imgA);
-    cudaFree(d_m2_imgB);
-
     return 0;
 }
