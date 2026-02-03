@@ -1,15 +1,15 @@
-#ifndef REGISTRATION_MI2_H
-#define REGISTRATION_MI2_H
+#ifndef MUTUAL_INFO_HIST_BASED_REGISTRATION_H
+#define MUTUAL_INFO_HIST_BASED_REGISTRATION_H
 
 #include <cuda_runtime.h>
 #include <vector>
 
 typedef unsigned char uchar;
 
-class MutualInformationCUDA2 {
+class MutualInfoHistBasedRegistration {
 public:
-    MutualInformationCUDA2(int searchDim);
-    ~MutualInformationCUDA2();
+    MutualInfoHistBasedRegistration(int searchDim);
+    ~MutualInfoHistBasedRegistration();
 
     // Compute MI for all shifts in searchDim x searchDim
     // fullImgA/B: full resolution images on Device
@@ -53,4 +53,4 @@ private:
     float elapsedTime;
 };
 
-#endif // REGISTRATION_MI2_H
+#endif // MUTUAL_INFO_HIST_BASED_REGISTRATION_H

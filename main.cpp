@@ -1,6 +1,6 @@
 #include <opencv2/opencv.hpp>
-#include "RegistrationMI.h"
-#include "RegistrationMI2.h"
+#include "MutualInfoSortBasedRegistration.h"
+#include "MutualInfoHistBasedRegistration.h"
 
 int main(int argc, char** argv) {
     if (argc < 3) {
@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
 
     {
         // Create Solver with External Streams
-        MultiStreamMutualInformation solver1(cropSize, cropSize, streams);
+        MutualInfoSortBasedRegistration solver1(cropSize, cropSize, streams);
 
         // Upload to solver using Stream 0
         solver1.uploadImages(ptrA_full, ptrB_full, imageSize, imageSize, streams[0]);
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
     Check(cudaFreeHost(ptrB_crop));
     // 7. Method 2: Histogram-Based
     std::cout << "Starting GPU Method 2 (Histogram-Atomic)..." << std::endl;
-    MutualInformationCUDA2 mi2(searchDim);
+    MutualInfoHistBasedRegistration mi2(searchDim);
     
     // Use Stream 0 for Method 2
     cudaStream_t stream2 = streams[0];

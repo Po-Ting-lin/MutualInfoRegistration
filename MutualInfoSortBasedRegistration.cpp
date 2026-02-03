@@ -1,4 +1,4 @@
-#include "RegistrationMI.h"
+#include "MutualInfoSortBasedRegistration.h"
 #include <vector>
 #include <cmath>
 #include <iostream>

@@ -10,11 +10,11 @@
 // Returns: Mutual Information value (float)
 float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
 
-class MultiStreamMutualInformation {
+class MutualInfoSortBasedRegistration {
 public:
     static const int MAX_SEARCH_DIM = 256;
-    MultiStreamMutualInformation(int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams);
-    ~MultiStreamMutualInformation();
+    MutualInfoSortBasedRegistration(int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams);
+    ~MutualInfoSortBasedRegistration();
 
     // Upload full images once for the search
     void uploadImages(const uchar* fullImgA, const uchar* fullImgB, int width, int height, cudaStream_t stream);

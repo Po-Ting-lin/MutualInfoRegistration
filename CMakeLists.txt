@@ -22,11 +22,11 @@ set(CMAKE_CUDA_STANDARD 17)
 # Helper to find source files (or list them explicitly)
 set(SOURCES 
     main.cpp
-    RegistrationMI.cpp
-    RegistrationMI.cu
-    RegistrationMI.h
-    RegistrationMI2.cu
-    RegistrationMI2.h
+    MutualInfoSortBasedRegistration.cpp
+    MutualInfoSortBasedRegistration.cu
+    MutualInfoSortBasedRegistration.h
+    MutualInfoHistBasedRegistration.cu
+    MutualInfoHistBasedRegistration.h
 )
 
 add_executable(MutualInfoRegistration ${SOURCES})

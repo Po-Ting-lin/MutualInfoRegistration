@@ -1,4 +1,4 @@
-#include "RegistrationMI2.h"
+#include "MutualInfoHistBasedRegistration.h"
 #include "cudaHelper.h"
 #include <cub/cub.cuh>
 #include <stdio.h>
@@ -111,7 +111,7 @@ __global__ void calculateEntropyKernel(
 // Class Implementation
 // ----------------------------------------------------------------------------
 
-MutualInformationCUDA2::MutualInformationCUDA2(int sDim) 
+MutualInfoHistBasedRegistration::MutualInfoHistBasedRegistration(int sDim) 
     : searchDim(sDim), numBins(256), maxMI(-1e9), bestX(0), bestY(0) 
 {
     size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(float);
@@ -130,14 +130,14 @@ MutualInformationCUDA2::MutualInformationCUDA2(int sDim)
     Check(cudaMalloc(&d_argmax_out, sizeof(cub::KeyValuePair<int, float>)));
 }
 
-MutualInformationCUDA2::~MutualInformationCUDA2() {
+MutualInfoHistBasedRegistration::~MutualInfoHistBasedRegistration() {
     Check(cudaFree(d_histogramBuffer));
     Check(cudaFree(d_entropyBuffer));
     Check(cudaFree(d_temp_storage));
     Check(cudaFree(d_argmax_out));
 }
 
-void MutualInformationCUDA2::compute(const uchar* d_fullImgA, const uchar* d_fullImgB, 
+void MutualInfoHistBasedRegistration::compute(const uchar* d_fullImgA, const uchar* d_fullImgB, 
                                      int fullW, int fullH, 
                                      int cropW, int cropH, 
                                      int margin, 

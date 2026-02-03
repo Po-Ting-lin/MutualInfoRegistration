@@ -1,4 +1,4 @@
-#include "RegistrationMI.h"
+#include "MutualInfoSortBasedRegistration.h"
 #include <cub/cub.cuh>
 #include <vector>
 #include <cmath>
@@ -58,7 +58,7 @@ __global__ void jointIntensityMappingROIKernel(const uchar* fullImgA, const ucha
 // MultiStreamMutualInformation Implementation
 // =========================================================================================
 
-MultiStreamMutualInformation::MultiStreamMutualInformation(int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams) 
+MutualInfoSortBasedRegistration::MutualInfoSortBasedRegistration(int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams) 
     : cropWidth(cropW), cropHeight(cropH), totalPixels(cropW * cropH) 
 {
     streams = externalStreams;
@@ -116,11 +116,11 @@ MultiStreamMutualInformation::MultiStreamMutualInformation(int cropW, int cropH,
     Check(cudaMallocHost(&h_all_results, all_results_capacity * sizeof(float)));
 }
 
-MultiStreamMutualInformation::~MultiStreamMutualInformation() {
+MutualInfoSortBasedRegistration::~MutualInfoSortBasedRegistration() {
     cleanup();
 }
 
-void MultiStreamMutualInformation::cleanup() {
+void MutualInfoSortBasedRegistration::cleanup() {
     if (d_full_imgA) Check(cudaFree(d_full_imgA));
     if (d_full_imgB) Check(cudaFree(d_full_imgB));
     d_full_imgA = nullptr;
@@ -152,7 +152,7 @@ void MultiStreamMutualInformation::cleanup() {
     // ... others ...
 }
 
-void MultiStreamMutualInformation::uploadImages(const uchar* fullImgA, const uchar* fullImgB, int width, int height, cudaStream_t stream) {
+void MutualInfoSortBasedRegistration::uploadImages(const uchar* fullImgA, const uchar* fullImgB, int width, int height, cudaStream_t stream) {
     if (fullWidth != width || fullHeight != height) {
         if (d_full_imgA) Check(cudaFree(d_full_imgA));
         if (d_full_imgB) Check(cudaFree(d_full_imgB));
@@ -172,7 +172,7 @@ void MultiStreamMutualInformation::uploadImages(const uchar* fullImgA, const uch
     Check(cudaStreamSynchronize(stream)); 
 }
 
-void MultiStreamMutualInformation::findBestMatch(int searchDim, int margin, float& maxMI, int& bestX, int& bestY, double& timeMs) {
+void MutualInfoSortBasedRegistration::findBestMatch(int searchDim, int margin, float& maxMI, int& bestX, int& bestY, double& timeMs) {
     maxMI = -1e9;
     bestX = -1;
     bestY = -1;
