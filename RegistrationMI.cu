@@ -54,179 +54,220 @@ __global__ void jointIntensityMappingROIKernel(const uchar* fullImgA, const ucha
 
 // ... (existing kernels) ...
 
-MutualInformationCUDA::MutualInformationCUDA(int w, int h) : width(w), height(h), totalPixels(w * h) {
-    // ... (existing allocations) ...
-    Check(cudaMalloc(&d_imgA, totalPixels * sizeof(uchar)));
-    Check(cudaMalloc(&d_imgB, totalPixels * sizeof(uchar)));
-    // ...
-    Check(cudaMalloc(&d_J, totalPixels * sizeof(unsigned short)));
-    Check(cudaMalloc(&d_J_aux, totalPixels * sizeof(unsigned short)));
-    Check(cudaMalloc(&d_unique_keys, totalPixels * sizeof(unsigned short)));
-    Check(cudaMalloc(&d_counts, totalPixels * sizeof(int)));
-    Check(cudaMalloc(&d_num_runs, sizeof(int)));
-    Check(cudaMalloc(&d_entropy_terms, totalPixels * sizeof(float)));
-    Check(cudaMalloc(&d_entropy_result, sizeof(float)));
-    Check(cudaMallocHost(&h_entropy_result, sizeof(float)));
+// =========================================================================================
+// MultiStreamMutualInformation Implementation
+// =========================================================================================
 
-    // Determine temporary storage
+MultiStreamMutualInformation::MultiStreamMutualInformation(int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams) 
+    : cropWidth(cropW), cropHeight(cropH), totalPixels(cropW * cropH) 
+{
+    streams = externalStreams;
+    int numStreams = streams.size();
+
+    d_J.resize(numStreams);
+    d_J_aux.resize(numStreams);
+    d_unique_keys.resize(numStreams);
+    d_counts.resize(numStreams);
+    d_num_runs.resize(numStreams);
+    d_entropy_terms.resize(numStreams);
+    // d_entropy_result.resize(numStreams);
+    d_temp_storage.resize(numStreams);
+    // h_entropy_result.resize(numStreams);
+
+    // 1. Determine Temp Storage (Do this once using a dummy call or calculation)
+    // We can just use the same logic as MutualInformationCUDA constructor
+    // Create dummy pointers for sizing
+    unsigned short* d_key_dummy = nullptr;
+    // unsigned short* d_val_dummy = nullptr; // Unused
+    
+    // Note: In real code, we should allocate small dummy buffers or pass nullptr if CUB supports it for sizing
+    // CUB supports nullptr for sizing.
     size_t temp_bytes_sort = 0;
     size_t temp_bytes_rle = 0;
     size_t temp_bytes_reduce = 0;
     
-    cub::DoubleBuffer<unsigned short> d_keys(d_J, d_J_aux);
-    cub::DeviceRadixSort::SortKeys(nullptr, temp_bytes_sort, d_keys, totalPixels);
-    cub::DeviceRunLengthEncode::Encode(nullptr, temp_bytes_rle, d_J, d_unique_keys, d_counts, d_num_runs, totalPixels);
-    
+    cub::DoubleBuffer<unsigned short> dummy_keys(nullptr, nullptr);
+    cub::DeviceRadixSort::SortKeys(nullptr, temp_bytes_sort, dummy_keys, totalPixels);
+    cub::DeviceRunLengthEncode::Encode(nullptr, temp_bytes_rle, d_key_dummy, d_key_dummy, (int*)nullptr, (int*)nullptr, totalPixels);
     int max_items = (totalPixels < 65536) ? totalPixels : 65536;
-    cub::DeviceReduce::Sum(nullptr, temp_bytes_reduce, d_entropy_terms, d_entropy_result, max_items);
+    cub::DeviceReduce::Sum(nullptr, temp_bytes_reduce, (float*)nullptr, (float*)nullptr, max_items);
 
     temp_storage_bytes = temp_bytes_sort;
     if (temp_bytes_rle > temp_storage_bytes) temp_storage_bytes = temp_bytes_rle;
     if (temp_bytes_reduce > temp_storage_bytes) temp_storage_bytes = temp_bytes_reduce;
     
-    Check(cudaMalloc(&d_temp_storage, temp_storage_bytes));
+    // 2. Allocate Per-Stream Resources
+    for(int i=0; i<numStreams; ++i) {
+        // streams[i] is already created externally
+        Check(cudaMalloc(&d_J[i], totalPixels * sizeof(unsigned short)));
+        Check(cudaMalloc(&d_J_aux[i], totalPixels * sizeof(unsigned short)));
+        Check(cudaMalloc(&d_unique_keys[i], totalPixels * sizeof(unsigned short)));
+        Check(cudaMalloc(&d_counts[i], totalPixels * sizeof(int)));
+        Check(cudaMalloc(&d_num_runs[i], sizeof(int)));
+        Check(cudaMalloc(&d_entropy_terms[i], totalPixels * sizeof(float)));
+        // Check(cudaMalloc(&d_entropy_result[i], sizeof(float)));
+        Check(cudaMalloc(&d_temp_storage[i], temp_storage_bytes));
+        // Check(cudaMallocHost(&h_entropy_result[i], sizeof(float)));
+    }
+
+    // 3. Pre-allocate Batch Resources
+    all_results_capacity = MAX_SEARCH_DIM * MAX_SEARCH_DIM;
+    Check(cudaMalloc(&d_all_results, all_results_capacity * sizeof(float)));
+    Check(cudaMallocHost(&h_all_results, all_results_capacity * sizeof(float)));
 }
 
-MutualInformationCUDA::~MutualInformationCUDA() {
-    if (d_imgA) Check(cudaFree(d_imgA));
-    if (d_imgB) Check(cudaFree(d_imgB));
+MultiStreamMutualInformation::~MultiStreamMutualInformation() {
+    cleanup();
+}
+
+void MultiStreamMutualInformation::cleanup() {
     if (d_full_imgA) Check(cudaFree(d_full_imgA));
     if (d_full_imgB) Check(cudaFree(d_full_imgB));
-    if (d_J) Check(cudaFree(d_J));
-    if (d_J_aux) Check(cudaFree(d_J_aux));
-    if (d_unique_keys) Check(cudaFree(d_unique_keys));
-    if (d_counts) Check(cudaFree(d_counts));
-    if (d_num_runs) Check(cudaFree(d_num_runs));
-    if (d_entropy_terms) Check(cudaFree(d_entropy_terms));
-    if (d_entropy_result) Check(cudaFree(d_entropy_result));
-    if (d_temp_storage) Check(cudaFree(d_temp_storage));
-    if (h_entropy_result) Check(cudaFreeHost(h_entropy_result));
+    d_full_imgA = nullptr;
+    d_full_imgB = nullptr;
+
+    for(size_t i=0; i<streams.size(); ++i) {
+        // Do NOT destroy external streams
+        // if(streams[i]) Check(cudaStreamDestroy(streams[i]));
+        
+        if(d_J[i]) Check(cudaFree(d_J[i]));
+        if(d_J_aux[i]) Check(cudaFree(d_J_aux[i]));
+        if(d_unique_keys[i]) Check(cudaFree(d_unique_keys[i]));
+        if(d_counts[i]) Check(cudaFree(d_counts[i]));
+        if(d_num_runs[i]) Check(cudaFree(d_num_runs[i]));
+        if(d_entropy_terms[i]) Check(cudaFree(d_entropy_terms[i]));
+        // if(d_entropy_result[i]) Check(cudaFree(d_entropy_result[i]));
+        if(d_temp_storage[i]) Check(cudaFree(d_temp_storage[i]));
+        // if(h_entropy_result[i]) Check(cudaFreeHost(h_entropy_result[i]));
+    }
+    
+    if (d_all_results) Check(cudaFree(d_all_results));
+    if (h_all_results) Check(cudaFreeHost(h_all_results));
+    d_all_results = nullptr;
+    h_all_results = nullptr;
+    all_results_capacity = 0;
+    // Clear vectors to prevent double free if cleanup called multiple times (though dtor calls it once)
+    streams.clear();
+    d_J.clear();
+    // ... others ...
 }
 
-void MutualInformationCUDA::uploadFullImages(const uchar* fullImgA, const uchar* fullImgB, int fullW, int fullH, cudaStream_t stream) {
-    if (fullWidth != fullW || fullHeight != fullH) {
+void MultiStreamMutualInformation::uploadImages(const uchar* fullImgA, const uchar* fullImgB, int width, int height, cudaStream_t stream) {
+    if (fullWidth != width || fullHeight != height) {
         if (d_full_imgA) Check(cudaFree(d_full_imgA));
         if (d_full_imgB) Check(cudaFree(d_full_imgB));
         
-        fullWidth = fullW;
-        fullHeight = fullH;
+        fullWidth = width;
+        fullHeight = height;
         Check(cudaMalloc(&d_full_imgA, fullWidth * fullHeight * sizeof(uchar)));
         Check(cudaMalloc(&d_full_imgB, fullWidth * fullHeight * sizeof(uchar)));
     }
-    
+    // Use the provided stream (likely stream 0)
     Check(cudaMemcpyAsync(d_full_imgA, fullImgA, fullWidth * fullHeight * sizeof(uchar), cudaMemcpyHostToDevice, stream));
     Check(cudaMemcpyAsync(d_full_imgB, fullImgB, fullWidth * fullHeight * sizeof(uchar), cudaMemcpyHostToDevice, stream));
+    // Synchronize to ensure upload is complete before search begins if searched on different streams? 
+    // Usually main will sync or the streams will serialize if on same stream, 
+    // but here we are uploading on stream 0 and searching on streams 0..7. 
+    // We need to make sure upload is visible.
+    Check(cudaStreamSynchronize(stream)); 
 }
 
-void MutualInformationCUDA::computeFromROIAsync(int xA, int yA, int xB, int yB, cudaStream_t stream) {
-    // 1. Joint Intensity Mapping (Gather from Full Images)
-    int threadsPerBlock = 256;
-    int blocksPerGrid = (totalPixels + threadsPerBlock - 1) / threadsPerBlock;
+void MultiStreamMutualInformation::findBestMatch(int searchDim, int margin, float& maxMI, int& bestX, int& bestY, double& timeMs) {
+    maxMI = -1e9;
+    bestX = -1;
+    bestY = -1;
     
-    jointIntensityMappingROIKernel<<<blocksPerGrid, threadsPerBlock, 0, stream>>>(
-        d_full_imgA, d_full_imgB, d_J, 
-        fullWidth,
-        xA, yA, xB, yB,
-        width, height // These are the crop dimensions
-    );
-
-    // 2. Parallel Sorting (CUB)
-    cub::DoubleBuffer<unsigned short> d_keys(d_J, d_J_aux);
-    cub::DeviceRadixSort::SortKeys(d_temp_storage, temp_storage_bytes, d_keys, totalPixels, 0, sizeof(unsigned short)*8, stream);
-
-    // 3. Collision-Free Counting
-    cub::DeviceRunLengthEncode::Encode(
-        d_temp_storage, temp_storage_bytes, 
-        d_keys.Current(), 
-        d_unique_keys, 
-        d_counts, 
-        d_num_runs, 
-        totalPixels, 
-        stream
-    );
-
-    // 4. Entropy Calculation
-    int max_possible_items = (totalPixels < 65536) ? totalPixels : 65536;
-    int entropyBlocks = (max_possible_items + threadsPerBlock - 1) / threadsPerBlock;
-    entropyTermKernel<<<entropyBlocks, threadsPerBlock, 0, stream>>>(
-        d_counts, d_entropy_terms, d_num_runs, totalPixels
-    );
-
-    // 5. Reduction
-    cub::DeviceReduce::Sum(
-        d_temp_storage, temp_storage_bytes,
-        d_entropy_terms, d_entropy_result,
-        max_possible_items, stream
-    );
-
-    // 6. Copy Result (Async D2H)
-    Check(cudaMemcpyAsync(h_entropy_result, d_entropy_result, sizeof(float), cudaMemcpyDeviceToHost, stream));
-}
-
-float MutualInformationCUDA::getLastResult() const {
-    return -(*h_entropy_result);
-}
-
-float MutualInformationCUDA::computeFromROI(int xA, int yA, int xB, int yB, cudaStream_t stream) {
-    computeFromROIAsync(xA, yA, xB, yB, stream);
-    Check(cudaStreamSynchronize(stream));
-    return getLastResult();
-}
-
-float MutualInformationCUDA::compute(const uchar* imgA, const uchar* imgB, cudaStream_t stream) {
-    // ... (existing implementation) ...
-    // 1. Copy data to pre-allocated device memory
-    Check(cudaMemcpyAsync(d_imgA, imgA, totalPixels * sizeof(uchar), cudaMemcpyHostToDevice, stream));
-    Check(cudaMemcpyAsync(d_imgB, imgB, totalPixels * sizeof(uchar), cudaMemcpyHostToDevice, stream));
-
-    // 2. Joint Intensity Mapping
-    int threadsPerBlock = 256;
-    int blocksPerGrid = (totalPixels + threadsPerBlock - 1) / threadsPerBlock;
+    int totalSteps = searchDim * searchDim;
     
-    jointIntensityMappingKernel<<<blocksPerGrid, threadsPerBlock, 0, stream>>>(
-        d_imgA, 
-        d_imgB, 
-        d_J, 
-        totalPixels
-    );
-
-    // Rest of pipeline is identical...
-    // To avoid duplication, I will just copy-paste the rest here as per original file structure
-    // but in a real project I'd refactor into runPipeline().
+    // Check limit
+    if (searchDim > MAX_SEARCH_DIM) {
+        printf("Error: searchDim %d exceeds MAX_SEARCH_DIM %d\n", searchDim, MAX_SEARCH_DIM);
+        return;
+    }
     
-    cub::DoubleBuffer<unsigned short> d_keys(d_J, d_J_aux);
-    cub::DeviceRadixSort::SortKeys(d_temp_storage, temp_storage_bytes, d_keys, totalPixels, 0, sizeof(unsigned short)*8, stream);
+    // Start Timing
+    Check(cudaDeviceSynchronize());
+    auto start = std::chrono::high_resolution_clock::now();
 
-    cub::DeviceRunLengthEncode::Encode(
-        d_temp_storage, temp_storage_bytes, 
-        d_keys.Current(), 
-        d_unique_keys, 
-        d_counts, 
-        d_num_runs, 
-        totalPixels, 
-        stream
-    );
+    // Loop
+    int numStreams = streams.size();
+    for (int i = 0; i < totalSteps; ++i) {
+        int sid = i % numStreams;
+        
+        int job_idx = i;
+        int dy = job_idx / searchDim;
+        int dx = job_idx % searchDim; // Relative to search area
+        
+        int xA = margin;
+        int yA = margin;
+        int xB = dx;
+        int yB = dy;
+        
+        cudaStream_t s = streams[sid];
 
-    int max_possible_items = (totalPixels < 65536) ? totalPixels : 65536;
-    int entropyBlocks = (max_possible_items + threadsPerBlock - 1) / threadsPerBlock;
+        // --- Kernel Launches ---
+        // 1. Joint Intensity Mapping
+        int threadsPerBlock = 256;
+        int blocksPerGrid = (totalPixels + threadsPerBlock - 1) / threadsPerBlock;
+        jointIntensityMappingROIKernel<<<blocksPerGrid, threadsPerBlock, 0, s>>>(
+            d_full_imgA, d_full_imgB, d_J[sid], 
+            fullWidth,
+            xA, yA, xB, yB,
+            cropWidth, cropHeight
+        );
+
+        // 2. Sort
+        cub::DoubleBuffer<unsigned short> d_keys(d_J[sid], d_J_aux[sid]);
+        Check(cub::DeviceRadixSort::SortKeys(d_temp_storage[sid], temp_storage_bytes, d_keys, totalPixels, 0, sizeof(unsigned short)*8, s));
+
+        // 3. RLE
+        Check(cub::DeviceRunLengthEncode::Encode(
+            d_temp_storage[sid], temp_storage_bytes, 
+            d_keys.Current(), 
+            d_unique_keys[sid], 
+            d_counts[sid], 
+            d_num_runs[sid], 
+            totalPixels, 
+            s
+        ));
+
+        // 4. Entropy Terms
+        int max_possible_items = (totalPixels < 65536) ? totalPixels : 65536;
+        int entropyBlocks = (max_possible_items + threadsPerBlock - 1) / threadsPerBlock;
+        entropyTermKernel<<<entropyBlocks, threadsPerBlock, 0, s>>>(
+            d_counts[sid], d_entropy_terms[sid], d_num_runs[sid], totalPixels
+        );
+        Check(cudaGetLastError()); // Check kernel launch
+
+        // 5. Reduction - Output to batch array
+        Check(cub::DeviceReduce::Sum(
+            d_temp_storage[sid], temp_storage_bytes,
+            d_entropy_terms[sid], (d_all_results + job_idx),
+            max_possible_items, s
+        ));
+    }
     
-    entropyTermKernel<<<entropyBlocks, threadsPerBlock, 0, stream>>>(
-        d_counts,
-        d_entropy_terms,
-        d_num_runs, 
-        totalPixels
-    );
+    // Check(cudaDeviceSynchronize()); // Wait for all streams to finish
+    // Actually, we need to sync before copying back?
+    // cudaMemcpy acts as synchronization for the stream it runs on, but here we want to copy EVERYTHING.
+    // If we issue a memcpy on a specific stream, it only waits for that stream.
+    // We want to wait for ALL streams (0..7) to finish writing to d_all_results.
+    Check(cudaDeviceSynchronize());
 
-    cub::DeviceReduce::Sum(
-        d_temp_storage, temp_storage_bytes,
-        d_entropy_terms,
-        d_entropy_result,
-        max_possible_items, 
-        stream
-    );
+    // Copy Results Batch using stream 0
+    Check(cudaMemcpyAsync(h_all_results, d_all_results, totalSteps * sizeof(float), cudaMemcpyDeviceToHost, streams[0]));
+    Check(cudaStreamSynchronize(streams[0]));
 
-    Check(cudaMemcpyAsync(h_entropy_result, d_entropy_result, sizeof(float), cudaMemcpyDeviceToHost, stream));
-    Check(cudaStreamSynchronize(stream));
+    // Find Best Match on CPU
+    for(int i = 0; i < totalSteps; ++i) {
+        float mi = -h_all_results[i];
+        if (mi > maxMI) {
+            maxMI = mi;
+            bestX = i % searchDim;
+            bestY = i / searchDim;
+        }
+    }
 
-    return -(*h_entropy_result);
+    auto end = std::chrono::high_resolution_clock::now();
+    timeMs = std::chrono::duration<double, std::milli>(end - start).count();
 }

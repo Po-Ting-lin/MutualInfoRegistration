@@ -1,6 +1,7 @@
 #pragma once
 #include "utils.h"
 #include <cuda_runtime.h>
+#include <vector>
 
 // CPU implementation of Mutual Information
 // Inputs: 
@@ -9,50 +10,54 @@
 // Returns: Mutual Information value (float)
 float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
 
-class MutualInformationCUDA {
+class MultiStreamMutualInformation {
 public:
-    MutualInformationCUDA(int width, int height);
-    ~MutualInformationCUDA();
+    static const int MAX_SEARCH_DIM = 256;
+    MultiStreamMutualInformation(int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams);
+    ~MultiStreamMutualInformation();
 
-    float compute(const uchar* imgA, const uchar* imgB, cudaStream_t stream = 0);
-    
-    // Optimization for Search:
-    // Upload full images once
-    void uploadFullImages(const uchar* fullImgA, const uchar* fullImgB, int fullW, int fullH, cudaStream_t stream = 0);
+    // Upload full images once for the search
+    void uploadImages(const uchar* fullImgA, const uchar* fullImgB, int width, int height, cudaStream_t stream);
 
-    // Compute MI using crops from the full images
-    float computeFromROI(int xA, int yA, int xB, int yB, cudaStream_t stream = 0);
-    
-    // Async Version for Multi-Stream
-    void computeFromROIAsync(int xA, int yA, int xB, int yB, cudaStream_t stream = 0);
-    float getLastResult() const;
+    // Run the search pipeline
+    // output: maxMI, bestX (in full img coords), bestY (in full img coords), timeMs
+    void findBestMatch(int searchDim, int margin, float& maxMI, int& bestX, int& bestY, double& timeMs);
 
 private:
-    int width;
-    int height;
-    int totalPixels;
+    int cropWidth;
+    int cropHeight;
 
-    // Device Pointers
-    uchar* d_imgA = nullptr;
-    uchar* d_imgB = nullptr;
-    
-    // Full image buffers for search optimization
+    int totalPixels; // cropW * cropH
+
+    // Shared Resources (Full Images on Device)
     uchar* d_full_imgA = nullptr;
     uchar* d_full_imgB = nullptr;
     int fullWidth = 0;
     int fullHeight = 0;
 
-    unsigned short* d_J = nullptr;
-    unsigned short* d_J_aux = nullptr;
-    unsigned short* d_unique_keys = nullptr;
-    int* d_counts = nullptr;
-    int* d_num_runs = nullptr;
-    float* d_entropy_terms = nullptr;
-    float* d_entropy_result = nullptr;
-    void* d_temp_storage = nullptr;
+    // Per-Stream Resources
+    std::vector<cudaStream_t> streams;
     
-    // Pinned Host Memory
-    float* h_entropy_result = nullptr;
+    // We allocate separate memory for each stream to avoid race conditions
+    // Arrays of pointers (size = numStreams)
+    std::vector<unsigned short*> d_J;
+    std::vector<unsigned short*> d_J_aux;
+    std::vector<unsigned short*> d_unique_keys;
+    std::vector<int*> d_counts;
+    std::vector<int*> d_num_runs;
+    std::vector<float*> d_entropy_terms;
+    std::vector<void*> d_temp_storage;
+    
+    // Host memory for results
+    // Removed old per-stream results
+
+    // Batch Result Storage
+    float* d_all_results = nullptr;
+    float* h_all_results = nullptr;
+    size_t all_results_capacity = 0;
 
     size_t temp_storage_bytes = 0;
+
+    // Helper to free all resources
+    void cleanup();
 };

@@ -100,15 +100,21 @@ int main(int argc, char** argv) {
 
     // 4. Initialize CUDA Engine (Method 1: Multi-Stream Sort)
     const int NUM_STREAMS = 8;
-    std::vector<cudaStream_t> streams(NUM_STREAMS);
-    std::vector<MutualInformationCUDA*> solvers;
+    std::cout << "Starting GPU Search (Optimized: Zero-Copy + " << NUM_STREAMS << " Streams)..." << std::endl;
     
-    for (int i = 0; i < NUM_STREAMS; ++i) {
+    // Create 8 Streams in Main
+    std::vector<cudaStream_t> streams(NUM_STREAMS);
+    for(int i=0; i<NUM_STREAMS; ++i) {
         Check(cudaStreamCreate(&streams[i]));
-        solvers.push_back(new MutualInformationCUDA(cropSize, cropSize));
     }
 
-    // OPTIMIZATION: Upload Full Images once (to all solvers)
+    // Variables to store results from Method 1
+    float maxMI_GPU = -1e9;
+    int bestX_GPU = -1;
+    int bestY_GPU = -1;
+    double totalTimeGPU = 0.0;
+    
+    // Optimized Upload
     int fullImgPixels = imageSize * imageSize;
     uchar* ptrA_full = nullptr;
     uchar* ptrB_full = nullptr;
@@ -122,105 +128,33 @@ int main(int argc, char** argv) {
     memcpy(ptrA_full, matA_full.data, fullImgPixels * sizeof(uchar));
     memcpy(ptrB_full, matB_full.data, fullImgPixels * sizeof(uchar));
 
-    // Upload to all solvers
-    for (int i = 0; i < NUM_STREAMS; ++i) {
-        solvers[i]->uploadFullImages(ptrA_full, ptrB_full, imageSize, imageSize, streams[i]);
-    }
+    {
+        // Create Solver with External Streams
+        MultiStreamMutualInformation solver1(cropSize, cropSize, streams);
 
-    // 5. GPU Search Loop
-    std::cout << "Starting GPU Search (Optimized: Zero-Copy + " << NUM_STREAMS << " Streams)..." << std::endl;
-    auto startSearchGPU = std::chrono::high_resolution_clock::now();
+        // Upload to solver using Stream 0
+        solver1.uploadImages(ptrA_full, ptrB_full, imageSize, imageSize, streams[0]);
 
-    float maxMI_GPU = -1e9;
-    int bestX_GPU = -1;
-    int bestY_GPU = -1;
-    
-    std::vector<std::vector<float>> miMapGPU(searchDim, std::vector<float>(searchDim));
-    
-    int totalSteps = searchDim * searchDim;
-    
-    // Pipeline Loop
-    for (int i = 0; i < totalSteps; ++i) {
-        int sid = i % NUM_STREAMS;
+        // 5. GPU Search Loop (Encapsulated)
+        solver1.findBestMatch(searchDim, margin, maxMI_GPU, bestX_GPU, bestY_GPU, totalTimeGPU);
         
-        // 1. Collect Valid Result from Previous Iteration (Round-Robin)
-        if (i >= NUM_STREAMS) {
-            Check(cudaStreamSynchronize(streams[sid]));
-            float res = solvers[sid]->getLastResult();
-            
-            // Map back to coordinates
-            int prev_i = i - NUM_STREAMS;
-            int p_dy = prev_i / searchDim;
-            int p_dx = prev_i % searchDim;
-            miMapGPU[p_dy][p_dx] = res;
-            
-            if (res > maxMI_GPU) {
-                maxMI_GPU = res;
-                bestX_GPU = p_dx;
-                bestY_GPU = p_dy;
-            }
-        }
-        
-        // 2. Launch New Job
-        int dy = i / searchDim;
-        int dx = i % searchDim;
-        solvers[sid]->computeFromROIAsync(margin, margin, dx, dy, streams[sid]);
-    }
+    } // solver1 destructor called here (frees its resources but NOT streams)
     
-    // Drain Pipeline
-    for (int i = 0; i < NUM_STREAMS; ++i) {
-        // We need to collect results for the LAST `NUM_STREAMS` jobs.
-        // Which solvers correspond to them?
-        // Logic: The loop finished at `i = totalSteps`.
-        // The last job launched was at `totalSteps - 1` on solver `(totalSteps-1)%4`.
-        // The job pending collection is `totalSteps - NUM_STREAMS + i`?
-        // Let's just iterate through the *logical* remainders.
-        
-        int pending_job_idx = totalSteps - NUM_STREAMS + i;
-        if (pending_job_idx >= 0) { // Safety for very small searchDim
-             int sid = pending_job_idx % NUM_STREAMS;
-             
-             Check(cudaStreamSynchronize(streams[sid]));
-             float res = solvers[sid]->getLastResult();
-             
-             int p_dy = pending_job_idx / searchDim;
-             int p_dx = pending_job_idx % searchDim;
-             miMapGPU[p_dy][p_dx] = res;
-             
-             if (res > maxMI_GPU) {
-                maxMI_GPU = res;
-                bestX_GPU = p_dx;
-                bestY_GPU = p_dy;
-            }
-        }
-    }
-
-    auto endSearchGPU = std::chrono::high_resolution_clock::now();
-    double totalTimeGPU = std::chrono::duration<double, std::milli>(endSearchGPU - startSearchGPU).count();
-
     // Need to calculate these for final output though!
     int shiftX_CPU = bestX_CPU - margin;
     int shiftY_CPU = bestY_CPU - margin;
     int shiftX_GPU = bestX_GPU - margin;
     int shiftY_GPU = bestY_GPU - margin;
     
-    // Cleanup Loop
-    for(auto* s : solvers) delete s;
-    for(auto s : streams) Check(cudaStreamDestroy(s));
-    
-    // (Other cleanup already present: cudaFreeHost...)
-    // Note: Replaced block includes cleanup.
     Check(cudaFreeHost(ptrA_crop));
     Check(cudaFreeHost(ptrB_crop));
-    // ptrA_full/ptrB_full handled in next block? no main.cpp structure check.
-    // The previous code had free(ptrA/B_full) at end.
-    // I need to ensure they are freed.
     // 7. Method 2: Histogram-Based
-    // std::cout << "Starting GPU Method 2 (Histogram-Atomic)..." << std::endl;
+    std::cout << "Starting GPU Method 2 (Histogram-Atomic)..." << std::endl;
     MutualInformationCUDA2 mi2(searchDim);
     
-    cudaStream_t stream2;
-    Check(cudaStreamCreate(&stream2));
+    // Use Stream 0 for Method 2
+    cudaStream_t stream2 = streams[0];
+    // Check(cudaStreamCreate(&stream2)); // Do NOT create new
     
     // Upload Data for Method 2
     uchar* d_m2_imgA = nullptr;
@@ -250,13 +184,18 @@ int main(int argc, char** argv) {
     // std::cout << "Speedup (vs Sort): " << totalTimeGPU / totalTimeGPU2 << "x" << std::endl;
 
     // Cleanup Method 2
-    Check(cudaStreamDestroy(stream2));
+    // Check(cudaStreamDestroy(stream2)); // Do not destroy shared stream
     Check(cudaFree(d_m2_imgA));
     Check(cudaFree(d_m2_imgB));
     
     // Final Cleanup (Moved from above)
     Check(cudaFreeHost(ptrA_full));
     Check(cudaFreeHost(ptrB_full));
+    
+    // Destroy Streams
+    for(int i=0; i<NUM_STREAMS; ++i) {
+        Check(cudaStreamDestroy(streams[i]));
+    }
     
     std::cout << "------------------------------------------------" << std::endl;
     std::cout << "------------------------------------------------" << std::endl;
