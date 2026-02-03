@@ -130,15 +130,15 @@ int main(int argc, char** argv) {
 
     {
         // Create Solver with External Streams
-        MutualInfoSortBasedRegistration solver1(cropSize, cropSize, streams);
+        MutualInfoSortBasedRegistration mi1(cropSize, cropSize, streams);
 
         // Upload to solver using Stream 0
-        solver1.uploadImages(ptrA_full, ptrB_full, imageSize, imageSize, streams[0]);
+        mi1.uploadImages(ptrA_full, ptrB_full, imageSize, imageSize, streams[0]);
 
         // 5. GPU Search Loop (Encapsulated)
-        solver1.findBestMatch(searchDim, margin, maxMI_GPU, bestX_GPU, bestY_GPU, totalTimeGPU);
+        mi1.findBestMatch(searchDim, margin, maxMI_GPU, bestX_GPU, bestY_GPU, totalTimeGPU);
         
-    } // solver1 destructor called here (frees its resources but NOT streams)
+    } // mi1 destructor called here (frees its resources but NOT streams)
     
     // Need to calculate these for final output though!
     int shiftX_CPU = bestX_CPU - margin;
@@ -169,8 +169,8 @@ int main(int argc, char** argv) {
     
     // Run Search (One Call)
     mi2.compute(d_m2_imgA, d_m2_imgB, imageSize, imageSize, cropSize, cropSize, margin, stream2);
-    
     Check(cudaStreamSynchronize(stream2));
+
     auto endSearchGPU2 = std::chrono::high_resolution_clock::now();
     double totalTimeGPU2 = std::chrono::duration<double, std::milli>(endSearchGPU2 - startSearchGPU2).count();
     
