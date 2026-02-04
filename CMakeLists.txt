@@ -22,7 +22,6 @@ set(CMAKE_CUDA_STANDARD 17)
 # Helper to find source files (or list them explicitly)
 set(SOURCES 
     main.cpp
-    MutualInfoSortBasedRegistration.cpp
     MutualInfoSortBasedRegistration.cu
     MutualInfoSortBasedRegistration.h
     MutualInfoHistBasedRegistration.cu

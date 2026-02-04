@@ -3,12 +3,12 @@
 #include <cuda_runtime.h>
 #include <vector>
 
-// CPU implementation of Mutual Information
-// Inputs: 
-//   imgA, imgB: pointers to 8-bit image data (row-major)
-//   width, height: dimensions of the images
-// Returns: Mutual Information value (float)
-float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
+// Parameter struct for CUDA Graph updates
+struct StepParams {
+    int xA, yA;
+    int xB, yB;
+    int job_idx;
+};
 
 class MutualInfoSortBasedRegistration {
 public:
@@ -57,6 +57,15 @@ private:
     size_t all_results_capacity = 0;
 
     size_t temp_storage_bytes = 0;
+
+    // CUDA Graph Resources
+    std::vector<cudaGraphExec_t> instance_graphs;
+    std::vector<StepParams*> d_params;      // Device memory for params per stream
+    StepParams* h_params = nullptr;         // Pinned Host memory for params (array of size numStreams)
+    std::vector<float*> d_reduce_results;   // Device memory for reduce result per stream
+    bool graphsInitialized = false;
+
+    void initGraphs();
 
     // Helper to free all resources
     void cleanup();

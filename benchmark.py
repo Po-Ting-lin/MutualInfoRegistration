@@ -4,7 +4,7 @@ import statistics
 
 def run_benchmark():
     image_sizes = [128, 256, 512, 1024, 2048]
-    search_dims = [5, 9, 13, 17, 21, 25]
+    search_dims = [9, 13, 15, 17, 21]
     executable = "./build/MutualInfoRegistration"
 
     results = []
