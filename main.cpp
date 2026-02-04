@@ -4,6 +4,7 @@
 #include "MutualInfoHistBasedRegistration.h"
 
 float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
+float computeFullMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
 
 int main(int argc, char** argv) {
     if (argc < 3) {
@@ -248,4 +249,50 @@ float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height)
         }
     }
     return -entropy;
+}
+
+float computeFullMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height) {
+    int totalPixels = width * height;
+    float invTotal = 1.0f / totalPixels;
+
+    std::vector<int> jointHist(256 * 256, 0);
+    std::vector<int> histA(256, 0);
+    std::vector<int> histB(256, 0);
+
+    // Compute Histograms
+    for (int i = 0; i < totalPixels; ++i) {
+        int valA = imgA[i];
+        int valB = imgB[i];
+        jointHist[valA + valB * 256]++;
+        histA[valA]++;
+        histB[valB]++;
+    }
+
+    // Compute Entropies
+    float HpAB = 0.0f; // H(A, B)
+    for (int i = 0; i < 256 * 256; ++i) {
+        if (jointHist[i] > 0) {
+            float p = (float)jointHist[i] * invTotal;
+            HpAB -= p * log(p);
+        }
+    }
+
+    float HpA = 0.0f; // H(A)
+    for (int i = 0; i < 256; ++i) {
+        if (histA[i] > 0) {
+            float p = (float)histA[i] * invTotal;
+            HpA -= p * log(p);
+        }
+    }
+
+    float HpB = 0.0f; // H(B)
+    for (int i = 0; i < 256; ++i) {
+        if (histB[i] > 0) {
+            float p = (float)histB[i] * invTotal;
+            HpB -= p * log(p);
+        }
+    }
+
+    // MI(A, B) = H(A) + H(B) - H(A, B)
+    return HpA + HpB - HpAB;
 }
