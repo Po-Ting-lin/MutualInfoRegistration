@@ -25,7 +25,7 @@ __global__ void makeHistogramKernel(
     const uchar* __restrict__ img2, 
     int stride, 
     int fullW,int fullH,
-    float* __restrict__ histogramBuffer, 
+    unsigned int* __restrict__ histogramBuffer, 
     int numBins, 
     int cropW, int cropH, 
     int searchDim)  
@@ -70,7 +70,7 @@ __global__ void makeHistogramKernel(
         for (int yy = 0; yy < searchDim; ++yy) {
             for (int xx = 0; xx < searchDim; ++xx) {
                 int v2 = img2Smem[threadIdx.y + yy][threadIdx.x + xx];
-                atomicAdd(&histogramBuffer[(yy * searchDim + xx) * numBinsSq + v2 * numBins + v1], 1.0f);
+                atomicAdd(&histogramBuffer[(yy * searchDim + xx) * numBinsSq + v2 * numBins + v1], 1);
             }
         }
     }
@@ -81,7 +81,7 @@ __global__ void makeHistogramKernel(
 // Reduces Histograms to Entropy.
 // ----------------------------------------------------------------------------
 __global__ void calculateEntropyKernel(
-    const float* __restrict__ histogramBuffer, 
+    const unsigned int* __restrict__ histogramBuffer, 
     float* __restrict__ entropyBuffer, 
     float invNumPixels, 
     int numBins) 
@@ -95,7 +95,7 @@ __global__ void calculateEntropyKernel(
     float probability = 0.0f;
 
     for (int iter = 0; iter < numOfIters; ++iter) {
-        probability = histogramBuffer[blockIdx.x * numBinsSq + iter * SORT_BLOCK_SIZE + threadIdx.x] * invNumPixels;
+        probability = (float)histogramBuffer[blockIdx.x * numBinsSq + iter * SORT_BLOCK_SIZE + threadIdx.x] * invNumPixels;
         if (probability > 0.0f) {
             threadEntropy += -probability * logf(probability);
         }
@@ -114,7 +114,7 @@ __global__ void calculateEntropyKernel(
 MutualInfoHistBasedRegistration::MutualInfoHistBasedRegistration(int sDim) 
     : searchDim(sDim), numBins(256), maxMI(-1e9), bestX(0), bestY(0) 
 {
-    size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(float);
+    size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
     Check(cudaMalloc(&d_histogramBuffer, histSize));
     Check(cudaMemset(d_histogramBuffer, 0, histSize)); 
     
@@ -144,7 +144,7 @@ void MutualInfoHistBasedRegistration::compute(const uchar* d_fullImgA, const uch
                                      cudaStream_t stream) 
 {
     // Clear Histogram
-    size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(float);
+    size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
     Check(cudaMemsetAsync(d_histogramBuffer, 0, histSize, stream));
     
     // 1. Compute Histograms

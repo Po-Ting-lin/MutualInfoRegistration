@@ -32,7 +32,7 @@ private:
     int numBins;
     
     // Device Memory
-    float* d_histogramBuffer; // Size: searchDim*searchDim * 256*256
+    unsigned int* d_histogramBuffer; // Size: searchDim*searchDim * 256*256
     float* d_entropyBuffer;   // Size: searchDim*searchDim
     
     // CUB Temp Storage
