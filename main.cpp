@@ -30,8 +30,8 @@ int main(int argc, char** argv) {
     std::cout << "  Margin:     " << margin << std::endl;
 
     // 1. Load & Resize Images
-    std::string imgPath1 = "/home/ptl/project/CudaProjects/MutualInfoRegistration/img1-2048.png";
-    std::string imgPath2 = "/home/ptl/project/CudaProjects/MutualInfoRegistration/img2-2048.png";
+    std::string imgPath1 = "/home/ptl/project/CudaProjects/MutualInfoRegistration/img1.png";
+    std::string imgPath2 = "/home/ptl/project/CudaProjects/MutualInfoRegistration/img2.png";
     
     cv::Mat matA_full = cv::imread(imgPath1, cv::IMREAD_GRAYSCALE);
     cv::Mat matB_full = cv::imread(imgPath2, cv::IMREAD_GRAYSCALE);
@@ -39,8 +39,8 @@ int main(int argc, char** argv) {
     if (matA_full.empty() || matB_full.empty()) {
         std::cerr << "Error: Could not load images." << std::endl;
         // Fallback for relative path
-         matA_full = cv::imread("img1-2048.png", cv::IMREAD_GRAYSCALE);
-         matB_full = cv::imread("img2-2048.png", cv::IMREAD_GRAYSCALE);
+         matA_full = cv::imread("img1.png", cv::IMREAD_GRAYSCALE);
+         matB_full = cv::imread("img2.png", cv::IMREAD_GRAYSCALE);
          if (matA_full.empty()) return -1;
     }
 
