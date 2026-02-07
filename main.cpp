@@ -167,21 +167,14 @@ void runMethod1(int cropSize, int imageSize, int searchDim, int margin, const st
 }
 
 void runMethod2(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime) {
-    MutualInfoHistBasedRegistration mi2(searchDim);
-    
-    int fullImgPixels = imageSize * imageSize;
-    uchar* d_m2_imgA = nullptr;
-    uchar* d_m2_imgB = nullptr;
-    Check(cudaMalloc(&d_m2_imgA, fullImgPixels));
-    Check(cudaMalloc(&d_m2_imgB, fullImgPixels));
-    Check(cudaMemcpyAsync(d_m2_imgA, ptrA_full, fullImgPixels, cudaMemcpyHostToDevice, stream));
-    Check(cudaMemcpyAsync(d_m2_imgB, ptrB_full, fullImgPixels, cudaMemcpyHostToDevice, stream));
-    Check(cudaStreamSynchronize(stream)); 
-    
+    // Create Solver with Internal Memory Management
+    // Pass HOST pointers directly to COMPUTE
+    MutualInfoHistBasedRegistration mi2(searchDim, imageSize, imageSize, cropSize, cropSize);
+
     auto startSearch = std::chrono::high_resolution_clock::now();
     
     // Run Search
-    mi2.compute(d_m2_imgA, d_m2_imgB, imageSize, imageSize, cropSize, cropSize, margin, stream);
+    mi2.compute(ptrA_full, ptrB_full, margin, stream);
     Check(cudaStreamSynchronize(stream));
 
     auto endSearch = std::chrono::high_resolution_clock::now();
@@ -190,27 +183,17 @@ void runMethod2(int imageSize, int searchDim, int cropSize, int margin, cudaStre
     maxMI = mi2.getMaxMI();
     bestX = mi2.getBestX();
     bestY = mi2.getBestY();
-
-    Check(cudaFree(d_m2_imgA));
-    Check(cudaFree(d_m2_imgB));
 }
 
 void runMethod3(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime) {
-    MutualInfoHist2BasedRegistration mi3(searchDim);
-    
-    int fullImgPixels = imageSize * imageSize;
-    uchar* d_m3_imgA = nullptr;
-    uchar* d_m3_imgB = nullptr;
-    Check(cudaMalloc(&d_m3_imgA, fullImgPixels));
-    Check(cudaMalloc(&d_m3_imgB, fullImgPixels));
-    Check(cudaMemcpyAsync(d_m3_imgA, ptrA_full, fullImgPixels, cudaMemcpyHostToDevice, stream));
-    Check(cudaMemcpyAsync(d_m3_imgB, ptrB_full, fullImgPixels, cudaMemcpyHostToDevice, stream)); // Method 3 also needs images on device
-    Check(cudaStreamSynchronize(stream)); 
+    // Create Solver with Internal Memory Management
+    // Pass HOST pointers directly to COMPUTE
+    MutualInfoHist2BasedRegistration mi3(searchDim, imageSize, imageSize, cropSize, cropSize);
     
     auto startSearch = std::chrono::high_resolution_clock::now();
     
     // Run Search
-    mi3.compute(d_m3_imgA, d_m3_imgB, imageSize, imageSize, cropSize, cropSize, margin, stream);
+    mi3.compute(ptrA_full, ptrB_full, margin, stream);
     Check(cudaStreamSynchronize(stream));
 
     auto endSearch = std::chrono::high_resolution_clock::now();
@@ -219,9 +202,6 @@ void runMethod3(int imageSize, int searchDim, int cropSize, int margin, cudaStre
     maxMI = mi3.getMaxMI();
     bestX = mi3.getBestX();
     bestY = mi3.getBestY();
-
-    Check(cudaFree(d_m3_imgA));
-    Check(cudaFree(d_m3_imgB));
 }
 
 void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2, float maxMI_GPU3, int bestX_GPU3, int bestY_GPU3, double totalTimeGPU3) {

@@ -7,19 +7,12 @@ typedef unsigned char uchar;
 
 class MutualInfoHist2BasedRegistration {
 public:
-    MutualInfoHist2BasedRegistration(int searchDim);
+    MutualInfoHist2BasedRegistration(int searchDim, int fullW, int fullH, int cropW, int cropH);
     ~MutualInfoHist2BasedRegistration();
 
     // Compute MI for all shifts in searchDim x searchDim
-    // fullImgA/B: full resolution images on Device
-    // outerW/H: dimensions of full images
-    // imgW/H: dimensions of the crop (ROI)
     // margin: top-left margin of the template in A
-    void compute(const uchar* d_fullImgA, const uchar* d_fullImgB, 
-                 int fullW, int fullH, 
-                 int cropW, int cropH, 
-                 int margin, 
-                 cudaStream_t stream = 0);
+    void compute(const uchar* h_imgA, const uchar* h_imgB, int margin, cudaStream_t stream = 0);
     
     float getMaxMI() const { return maxMI; }
     int getBestX() const { return bestX; }
@@ -50,6 +43,14 @@ private:
     int bestX;
     int bestY;
     float elapsedTime;
+
+    // Image Dimensions & Textures
+    int fullW, fullH;
+    int cropW, cropH;
+    uchar* d_imgA;
+    uchar* d_imgB;
+    cudaTextureObject_t texImgA;
+    cudaTextureObject_t texImgB;
 };
 
 #endif // MUTUAL_INFO_HIST2_BASED_REGISTRATION_H

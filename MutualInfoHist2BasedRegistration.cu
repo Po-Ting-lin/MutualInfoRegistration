@@ -13,8 +13,7 @@ inline __host__ __device__ int iDivUp(int a, int b) {
 }
 
 // ----------------------------------------------------------------------------
-// Kernel 1: makeHistogramKernel
-// Computes joint histograms for ALL shifts simultaneously using Shared Memory.
+// Kernel 1: makeHistogramKernel2
 // ----------------------------------------------------------------------------
 __global__ void makeHistogramKernel2(
     cudaTextureObject_t texImg1, 
@@ -33,7 +32,16 @@ __global__ void makeHistogramKernel2(
     uchar v1 = tex2D<uchar>(texImg1, x + searchRad, y + searchRad);
     uchar v2 = tex2D<uchar>(texImg2, x + shiftX, y + shiftY);
     
-    atomicAdd(&currentHistogramBuffer[v2 * numBins + v1], 1);
+    int binIdx = v2 * numBins + v1;
+
+    // Warp Aggregation (Compute Capability 7.0+)
+    unsigned int active = __activemask();
+    unsigned int mask = __match_any_sync(active, binIdx);
+    int leader = __ffs(mask) - 1; // 0..31
+    
+    if ((threadIdx.x & 0x1f) == leader) {
+        atomicAdd(&currentHistogramBuffer[binIdx], __popc(mask));
+    }
 }
 
 // ----------------------------------------------------------------------------
@@ -71,8 +79,9 @@ __global__ void calculateEntropyKernel2(
 // Class Implementation
 // ----------------------------------------------------------------------------
 
-MutualInfoHist2BasedRegistration::MutualInfoHist2BasedRegistration(int sDim) 
-    : searchDim(sDim), numBins(256), maxMI(-1e9), bestX(0), bestY(0) 
+MutualInfoHist2BasedRegistration::MutualInfoHist2BasedRegistration(int sDim, int fW, int fH, int cW, int cH) 
+    : searchDim(sDim), numBins(256), maxMI(-1e9), bestX(0), bestY(0),
+      fullW(fW), fullH(fH), cropW(cW), cropH(cH), d_imgA(nullptr), d_imgB(nullptr)
 {
     size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
     Check(cudaMalloc(&d_histogramBuffer, histSize));
@@ -88,38 +97,17 @@ MutualInfoHist2BasedRegistration::MutualInfoHist2BasedRegistration(int sDim)
                               
     Check(cudaMalloc(&d_temp_storage, temp_storage_bytes));
     Check(cudaMalloc(&d_argmax_out, sizeof(cub::KeyValuePair<int, float>)));
-}
 
-MutualInfoHist2BasedRegistration::~MutualInfoHist2BasedRegistration() {
-    Check(cudaFree(d_histogramBuffer));
-    Check(cudaFree(d_entropyBuffer));
-    Check(cudaFree(d_temp_storage));
-    Check(cudaFree(d_argmax_out));
-}
-
-void MutualInfoHist2BasedRegistration::compute(const uchar* d_fullImgA, const uchar* d_fullImgB, 
-                                     int fullW, int fullH, 
-                                     int cropW, int cropH, 
-                                     int margin, 
-                                     cudaStream_t stream) 
-{
-    // Clear Histogram
-    size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
-    Check(cudaMemsetAsync(d_histogramBuffer, 0, histSize, stream));
-    
-    // 1. Compute Histograms
-    dim3 block(HIST_BLOCK_DIM_X, HIST_BLOCK_DIM_Y);
-    dim3 grid(iDivUp(cropW, HIST_BLOCK_DIM_X), iDivUp(cropH, HIST_BLOCK_DIM_Y));
-    
-    // Pointer math
-    const uchar* img1Ptr = d_fullImgA;
-    const uchar* img2Ptr = d_fullImgB;
+    // Allocate Images (Copy happens in compute)
+    size_t imgSize = fullW * fullH * sizeof(uchar);
+    Check(cudaMalloc(&d_imgA, imgSize));
+    Check(cudaMalloc(&d_imgB, imgSize));
 
     // Create Texture Objects
     cudaResourceDesc resDesc;
     memset(&resDesc, 0, sizeof(resDesc));
     resDesc.resType = cudaResourceTypePitch2D;
-    resDesc.res.pitch2D.devPtr = (void*)d_fullImgA;
+    resDesc.res.pitch2D.devPtr = (void*)d_imgA;
     resDesc.res.pitch2D.desc = cudaCreateChannelDesc<uchar>();
     resDesc.res.pitch2D.width = fullW;
     resDesc.res.pitch2D.height = fullH;
@@ -133,18 +121,45 @@ void MutualInfoHist2BasedRegistration::compute(const uchar* d_fullImgA, const uc
     texDesc.filterMode = cudaFilterModePoint;
     texDesc.normalizedCoords = 0;
 
-    cudaTextureObject_t texA = 0;
-    Check(cudaCreateTextureObject(&texA, &resDesc, &texDesc, NULL));
+    texImgA = 0;
+    Check(cudaCreateTextureObject(&texImgA, &resDesc, &texDesc, NULL));
 
-    resDesc.res.pitch2D.devPtr = (void*)d_fullImgB; // Reuse desc for B (only devPtr changes)
-    cudaTextureObject_t texB = 0;
-    Check(cudaCreateTextureObject(&texB, &resDesc, &texDesc, NULL));
+    resDesc.res.pitch2D.devPtr = (void*)d_imgB;
+    texImgB = 0;
+    Check(cudaCreateTextureObject(&texImgB, &resDesc, &texDesc, NULL));
+}
 
+MutualInfoHist2BasedRegistration::~MutualInfoHist2BasedRegistration() {
+    Check(cudaFree(d_histogramBuffer));
+    Check(cudaFree(d_entropyBuffer));
+    Check(cudaFree(d_temp_storage));
+    Check(cudaFree(d_argmax_out));
+    Check(cudaDestroyTextureObject(texImgA));
+    Check(cudaDestroyTextureObject(texImgB));
+    Check(cudaFree(d_imgA));
+    Check(cudaFree(d_imgB));
+}
+
+void MutualInfoHist2BasedRegistration::compute(const uchar* h_imgA, const uchar* h_imgB, int margin, cudaStream_t stream) 
+{
+    // Copy Images
+    size_t imgSize = fullW * fullH * sizeof(uchar);
+    Check(cudaMemcpyAsync(d_imgA, h_imgA, imgSize, cudaMemcpyHostToDevice, stream));
+    Check(cudaMemcpyAsync(d_imgB, h_imgB, imgSize, cudaMemcpyHostToDevice, stream));
+
+    // Clear Histogram
+    size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
+    Check(cudaMemsetAsync(d_histogramBuffer, 0, histSize, stream));
+    
+    // 1. Compute Histograms
+    dim3 block(HIST_BLOCK_DIM_X, HIST_BLOCK_DIM_Y);
+    dim3 grid(iDivUp(cropW, HIST_BLOCK_DIM_X), iDivUp(cropH, HIST_BLOCK_DIM_Y));
+    
     for (int yy = 0; yy < searchDim; ++yy) {
         for (int xx = 0; xx < searchDim; ++xx) {
             uint* currHistogramBuffer = d_histogramBuffer + (yy * searchDim + xx) * numBins * numBins;
             makeHistogramKernel2<<<grid, block, 0, stream>>>(
-                texA, texB,
+                texImgA, texImgB,
                 fullW, fullH, // Full Width & Height
                 currHistogramBuffer, 
                 numBins, 
@@ -154,9 +169,6 @@ void MutualInfoHist2BasedRegistration::compute(const uchar* d_fullImgA, const uc
             );
         }
     }
-    
-    Check(cudaDestroyTextureObject(texA));
-    Check(cudaDestroyTextureObject(texB));
     
     // 2. Compute Entropy
     float invPixels = 1.0f / (float)(cropW * cropH);
