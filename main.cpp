@@ -2,6 +2,7 @@
 #include <opencv2/opencv.hpp>
 #include "MutualInfoSortBasedRegistration.h"
 #include "MutualInfoHistBasedRegistration.h"
+#include "MutualInfoHist2BasedRegistration.h"
 
 float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
 float computeFullMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
@@ -11,7 +12,8 @@ bool loadAndResizeImages(int imageSize, cv::Mat& matA_full, cv::Mat& matB_full);
 void preparePinnedMemory(int imageSize, const cv::Mat& matA_full, const cv::Mat& matB_full, uchar*& ptrA_full, uchar*& ptrB_full);
 void runMethod1(int cropSize, int imageSize, int searchDim, int margin, const std::vector<cudaStream_t>& streams, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime);
 void runMethod2(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime);
-void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2);
+void runMethod3(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime);
+void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2, float maxMI_GPU3, int bestX_GPU3, int bestY_GPU3, double totalTimeGPU3);
 
 int main(int argc, char** argv) {
     if (argc < 3) {
@@ -86,6 +88,14 @@ int main(int argc, char** argv) {
     double totalTimeGPU2;
     runMethod2(imageSize, searchDim, cropSize, margin, streams[0], ptrA_full, ptrB_full, maxMI_GPU2, bestX_GPU2, bestY_GPU2, totalTimeGPU2);
 
+    // 7. Run Method 3 (Histogram-Atomic-Optimized?)
+    std::cout << "Starting GPU Method 3 (Histogram-Atomic-v2)..." << std::endl;
+    float maxMI_GPU3;
+    int bestX_GPU3;
+    int bestY_GPU3;
+    double totalTimeGPU3;
+    runMethod3(imageSize, searchDim, cropSize, margin, streams[0], ptrA_full, ptrB_full, maxMI_GPU3, bestX_GPU3, bestY_GPU3, totalTimeGPU3);
+
     // 7. Cleanup
     Check(cudaFreeHost(ptrA_full));
     Check(cudaFreeHost(ptrB_full));
@@ -99,7 +109,8 @@ int main(int argc, char** argv) {
     printComparison(searchDim, margin, 
                     maxMI_CPU, bestX_CPU, bestY_CPU, totalTimeCPU,
                     maxMI_GPU, bestX_GPU, bestY_GPU, totalTimeGPU,
-                    maxMI_GPU2, bestX_GPU2, bestY_GPU2, totalTimeGPU2);
+                    maxMI_GPU2, bestX_GPU2, bestY_GPU2, totalTimeGPU2,
+                    maxMI_GPU3, bestX_GPU3, bestY_GPU3, totalTimeGPU3);
 
     return 0;
 }
@@ -184,13 +195,44 @@ void runMethod2(int imageSize, int searchDim, int cropSize, int margin, cudaStre
     Check(cudaFree(d_m2_imgB));
 }
 
-void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2) {
+void runMethod3(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime) {
+    MutualInfoHist2BasedRegistration mi3(searchDim);
+    
+    int fullImgPixels = imageSize * imageSize;
+    uchar* d_m3_imgA = nullptr;
+    uchar* d_m3_imgB = nullptr;
+    Check(cudaMalloc(&d_m3_imgA, fullImgPixels));
+    Check(cudaMalloc(&d_m3_imgB, fullImgPixels));
+    Check(cudaMemcpyAsync(d_m3_imgA, ptrA_full, fullImgPixels, cudaMemcpyHostToDevice, stream));
+    Check(cudaMemcpyAsync(d_m3_imgB, ptrB_full, fullImgPixels, cudaMemcpyHostToDevice, stream)); // Method 3 also needs images on device
+    Check(cudaStreamSynchronize(stream)); 
+    
+    auto startSearch = std::chrono::high_resolution_clock::now();
+    
+    // Run Search
+    mi3.compute(d_m3_imgA, d_m3_imgB, imageSize, imageSize, cropSize, cropSize, margin, stream);
+    Check(cudaStreamSynchronize(stream));
+
+    auto endSearch = std::chrono::high_resolution_clock::now();
+    totalTime = std::chrono::duration<double, std::milli>(endSearch - startSearch).count();
+    
+    maxMI = mi3.getMaxMI();
+    bestX = mi3.getBestX();
+    bestY = mi3.getBestY();
+
+    Check(cudaFree(d_m3_imgA));
+    Check(cudaFree(d_m3_imgB));
+}
+
+void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2, float maxMI_GPU3, int bestX_GPU3, int bestY_GPU3, double totalTimeGPU3) {
     int shiftX_CPU = bestX_CPU - margin;
     int shiftY_CPU = bestY_CPU - margin;
     int shiftX_GPU = bestX_GPU - margin;
     int shiftY_GPU = bestY_GPU - margin;
     int shiftX_GPU2 = bestX_GPU2 - margin;
     int shiftY_GPU2 = bestY_GPU2 - margin;
+    int shiftX_GPU3 = bestX_GPU3 - margin;
+    int shiftY_GPU3 = bestY_GPU3 - margin;
 
     std::cout << "------------------------------------------------" << std::endl;
     std::cout << "------------------------------------------------" << std::endl;
@@ -201,19 +243,30 @@ void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, 
     std::cout << "  CPU Time:         " << totalTimeCPU << " ms (" << totalTimeCPU / (searchDim * searchDim) << " ms/step)" << std::endl;
     std::cout << "  GPU (Sort) Time:  " << totalTimeGPU << " ms (" << totalTimeGPU / (searchDim * searchDim) << " ms/step)" << std::endl;
     std::cout << "  GPU (Hist) Time:  " << totalTimeGPU2 << " ms" << std::endl;
+    std::cout << "  GPU (Hist2) Time: " << totalTimeGPU3 << " ms" << std::endl;
     std::cout << "  Speedup (Sort vs CPU):  " << totalTimeCPU / totalTimeGPU << "x" << std::endl;
     std::cout << "  Speedup (Hist vs CPU):  " << totalTimeCPU / totalTimeGPU2 << "x" << std::endl;
-    std::cout << "  Speedup (Hist vs Sort): " << totalTimeGPU / totalTimeGPU2 << "x" << std::endl;
+    std::cout << "  Speedup (Hist2 vs CPU): " << totalTimeCPU / totalTimeGPU3 << "x" << std::endl;
     
     std::cout << "\nAccuracy:" << std::endl;
     std::cout << "  CPU Max MI:        " << maxMI_CPU << " [" << shiftX_CPU << ", " << shiftY_CPU << "]" << std::endl;
     std::cout << "  GPU (Sort) Max MI: " << maxMI_GPU << " [" << shiftX_GPU << ", " << shiftY_GPU << "]" << std::endl;
     std::cout << "  GPU (Hist) Max MI: " << maxMI_GPU2 << " [" << shiftX_GPU2 << ", " << shiftY_GPU2 << "]" << std::endl;
+    std::cout << "  GPU (Hist2) Max MI: " << maxMI_GPU3 << " [" << shiftX_GPU3 << ", " << shiftY_GPU3 << "]" << std::endl;
 
-    if (abs(maxMI_GPU - maxMI_GPU2) < 1e-3 && shiftX_GPU == shiftX_GPU2 && shiftY_GPU == shiftY_GPU2) {
+    bool match1 = (abs(maxMI_GPU - maxMI_GPU2) < 1e-3 && shiftX_GPU == shiftX_GPU2 && shiftY_GPU == shiftY_GPU2);
+    bool match2 = (abs(maxMI_GPU - maxMI_GPU3) < 1e-3 && shiftX_GPU == shiftX_GPU3 && shiftY_GPU == shiftY_GPU3);
+    
+    if (match1) {
         std::cout << "  [PASS] Method 2 matches Method 1!" << std::endl;
     } else {
         std::cout << "  [FAIL] Method 2 mismatch!" << std::endl;
+    }
+    
+    if (match2) {
+        std::cout << "  [PASS] Method 3 matches Method 1!" << std::endl;
+    } else {
+        std::cout << "  [FAIL] Method 3 mismatch!" << std::endl;
     }
 }
 

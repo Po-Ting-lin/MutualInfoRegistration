@@ -26,6 +26,8 @@ set(SOURCES
     MutualInfoSortBasedRegistration.h
     MutualInfoHistBasedRegistration.cu
     MutualInfoHistBasedRegistration.h
+    MutualInfoHist2BasedRegistration.cu
+    MutualInfoHist2BasedRegistration.h
 )
 
 add_executable(MutualInfoRegistration ${SOURCES})

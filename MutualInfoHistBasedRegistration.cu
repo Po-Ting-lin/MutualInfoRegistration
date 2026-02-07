@@ -21,10 +21,9 @@ inline __host__ __device__ int iDivUp(int a, int b) {
 // Computes joint histograms for ALL shifts simultaneously using Shared Memory.
 // ----------------------------------------------------------------------------
 __global__ void makeHistogramKernel(
-    const uchar* __restrict__ img1, 
-    const uchar* __restrict__ img2, 
-    int stride, 
-    int fullW,int fullH,
+    cudaTextureObject_t texImg1, 
+    cudaTextureObject_t texImg2, 
+    int fullW, int fullH,
     unsigned int* __restrict__ histogramBuffer, 
     int numBins, 
     int cropW, int cropH, 
@@ -41,7 +40,7 @@ __global__ void makeHistogramKernel(
 
     // Load Img1 (Template) into Shared Memory
     if (gx < cropW && gy < cropH) {
-        img1Smem[threadIdx.y][threadIdx.x] = img1[(gy + searchRad) * stride + (gx + searchRad)];
+        img1Smem[threadIdx.y][threadIdx.x] = tex2D<uchar>(texImg1, gx + searchRad, gy + searchRad);
     }
 
     // Load Img2 (Search Area) into Shared Memory
@@ -56,9 +55,9 @@ __global__ void makeHistogramKernel(
             int smemX = xx * HIST_BLOCK_DIM_X + threadIdx.x;
             int img2GlobalX = blockX + smemX;
             int img2GlobalY = blockY + smemY;
-            // CHECK AGAINST FULL IMAGE BOUNDARIES (stride, fullH)
-            if (smemY < currentImg2SmemNy && smemX < currentImg2SmemNx && img2GlobalX < stride && img2GlobalY < fullH) {
-                img2Smem[smemY][smemX] = img2[img2GlobalY * stride + img2GlobalX];
+            // CHECK AGAINST FULL IMAGE BOUNDARIES (fullW, fullH)
+            if (smemY < currentImg2SmemNy && smemX < currentImg2SmemNx && img2GlobalX < fullW && img2GlobalY < fullH) {
+                img2Smem[smemY][smemX] = tex2D<uchar>(texImg2, img2GlobalX, img2GlobalY);
             }
         }
     }
@@ -114,6 +113,10 @@ __global__ void calculateEntropyKernel(
 MutualInfoHistBasedRegistration::MutualInfoHistBasedRegistration(int sDim) 
     : searchDim(sDim), numBins(256), maxMI(-1e9), bestX(0), bestY(0) 
 {
+    if (searchDim > MAX_SEARCH_DIM) {
+        fprintf(stderr, "Error: searchDim %d exceeds MAX_SEARCH_DIM %d\n", searchDim, MAX_SEARCH_DIM);
+        exit(1);
+    }
     size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
     Check(cudaMalloc(&d_histogramBuffer, histSize));
     Check(cudaMemset(d_histogramBuffer, 0, histSize)); 
@@ -155,15 +158,42 @@ void MutualInfoHistBasedRegistration::compute(const uchar* d_fullImgA, const uch
     const uchar* img1Ptr = d_fullImgA;
     const uchar* img2Ptr = d_fullImgB;
 
+    // Create Texture Objects
+    cudaResourceDesc resDesc;
+    memset(&resDesc, 0, sizeof(resDesc));
+    resDesc.resType = cudaResourceTypePitch2D;
+    resDesc.res.pitch2D.devPtr = (void*)d_fullImgA;
+    resDesc.res.pitch2D.desc = cudaCreateChannelDesc<uchar>();
+    resDesc.res.pitch2D.width = fullW;
+    resDesc.res.pitch2D.height = fullH;
+    resDesc.res.pitch2D.pitchInBytes = fullW * sizeof(uchar);
+
+    cudaTextureDesc texDesc;
+    memset(&texDesc, 0, sizeof(texDesc));
+    texDesc.readMode = cudaReadModeElementType;
+    texDesc.addressMode[0] = cudaAddressModeClamp;
+    texDesc.addressMode[1] = cudaAddressModeClamp;
+    texDesc.filterMode = cudaFilterModePoint;
+    texDesc.normalizedCoords = 0;
+
+    cudaTextureObject_t texA = 0;
+    Check(cudaCreateTextureObject(&texA, &resDesc, &texDesc, NULL));
+
+    resDesc.res.pitch2D.devPtr = (void*)d_fullImgB; // Reuse desc for B
+    cudaTextureObject_t texB = 0;
+    Check(cudaCreateTextureObject(&texB, &resDesc, &texDesc, NULL));
+
     makeHistogramKernel<<<grid, block, 0, stream>>>(
-        img1Ptr, img2Ptr, 
-        fullW, // Stride
+        texA, texB, 
         fullW, fullH, // Full Width & Height
         d_histogramBuffer, 
         numBins, 
         cropW, cropH, // ROI Dimensions
         searchDim
     );
+    
+    Check(cudaDestroyTextureObject(texA));
+    Check(cudaDestroyTextureObject(texB));
     
     // 2. Compute Entropy
     float invPixels = 1.0f / (float)(cropW * cropH);
