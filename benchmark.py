@@ -11,8 +11,8 @@ def run_benchmark():
 
     results = []
 
-    print(f"{'Img Size':<10} | {'Search Dim':<10} | {'CPU (ms)':<10} | {'GPU Sort (ms)':<15} | {'GPU Hist (ms)':<15} | {'Shift X':<10} | {'Shift Y':<10}")
-    print("-" * 105)
+    print(f"{'Img Size':<10} | {'Search Dim':<10} | {'CPU (ms)':<10} | {'GPU Sort (ms)':<15} | {'GPU Hist (ms)':<15} | {'GPU Hist2 (ms)':<15} | {'Shift X':<10} | {'Shift Y':<10}")
+    print("-" * 125)
     
     # Initialize list to store data for CSV
     csv_data = []
@@ -35,6 +35,7 @@ def run_benchmark():
                 cpu_match = re.search(r"CPU Time:\s+([\d\.]+)\s+ms", output)
                 gpu_sort_match = re.search(r"GPU \(Sort\) Time:\s+([\d\.]+)\s+ms", output)
                 gpu_hist_match = re.search(r"GPU \(Hist\) Time:\s+([\d\.]+)\s+ms", output)
+                gpu_hist2_match = re.search(r"GPU \(Hist2\) Time:\s+([\d\.]+)\s+ms", output)
                 
                 # Parse shift from CPU Max MI line (assuming ground truth or stable reference)
                 shift_match = re.search(r"CPU Max MI:.*\[(-?\d+), (-?\d+)\]", output)
@@ -42,6 +43,7 @@ def run_benchmark():
                 cpu_time = float(cpu_match.group(1)) if cpu_match else 0.0
                 gpu_sort_time = float(gpu_sort_match.group(1)) if gpu_sort_match else 0.0
                 gpu_hist_time = float(gpu_hist_match.group(1)) if gpu_hist_match else 0.0
+                gpu_hist2_time = float(gpu_hist2_match.group(1)) if gpu_hist2_match else 0.0
                 
                 shift_x = int(shift_match.group(1)) if shift_match else 0
                 shift_y = int(shift_match.group(2)) if shift_match else 0
@@ -49,9 +51,9 @@ def run_benchmark():
                 speedup_sort = cpu_time / gpu_sort_time if gpu_sort_time > 0 else 0.0
                 speedup_hist = cpu_time / gpu_hist_time if gpu_hist_time > 0 else 0.0
 
-                print(f"{size:<10} | {dim:<10} | {cpu_time:<10.4f} | {gpu_sort_time:<15.4f} | {gpu_hist_time:<15.4f} | {shift_x:<10} | {shift_y:<10}")
+                print(f"{size:<10} | {dim:<10} | {cpu_time:<10.4f} | {gpu_sort_time:<15.4f} | {gpu_hist_time:<15.4f} | {gpu_hist2_time:<15.4f} | {shift_x:<10} | {shift_y:<10}")
                 
-                csv_data.append([size, dim, cpu_time, gpu_sort_time, gpu_hist_time, shift_x, shift_y])
+                csv_data.append([size, dim, cpu_time, gpu_sort_time, gpu_hist_time, gpu_hist2_time, shift_x, shift_y])
 
             except subprocess.CalledProcessError as e:
                 print(f"Error running for {size}x{dim}: {e}")
@@ -62,7 +64,7 @@ def run_benchmark():
     try:
         with open(csv_file, mode='w', newline='') as file:
             writer = csv.writer(file)
-            writer.writerow(["image_size", "search_dim", "time_method1", "time_method2", "time_method3", "shift_x", "shift_y"])
+            writer.writerow(["image_size", "search_dim", "time_method1", "time_method2", "time_method3", "time_method4", "shift_x", "shift_y"])
             writer.writerows(csv_data)
         print(f"\nResults saved to {csv_file}")
     except IOError as e:

@@ -13,30 +13,43 @@ inline __host__ __device__ int iDivUp(int a, int b) {
 }
 
 // ----------------------------------------------------------------------------
-// Kernel 1: makeHistogramKernel2
+// Kernel 1: makeHistogramBatchedKernel
 // ----------------------------------------------------------------------------
-__global__ void makeHistogramKernel2(
+__global__ void makeHistogramBatchedKernel(
     cudaTextureObject_t texImg1, 
     cudaTextureObject_t texImg2, 
     int fullW, int fullH,
-    unsigned int* __restrict__ currentHistogramBuffer, 
+    unsigned int* __restrict__ histogramBuffer, 
     int numBins, 
     int cropW, int cropH,
-    int shiftX, int shiftY,
+    int searchDim,
     int searchRad)    
 {
+    // Determine which search position this block is handling
+    int searchIdx = blockIdx.z;
+    if (searchIdx >= searchDim * searchDim) return;
+
+    int searchY = searchIdx / searchDim;
+    int searchX = searchIdx % searchDim;
+
     uint x = blockIdx.x * blockDim.x + threadIdx.x;
     uint y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= cropW || y >= cropH) return;
     
+    // Template Image (img1) - Fixed Window
     uchar v1 = tex2D<uchar>(texImg1, x + searchRad, y + searchRad);
-    uchar v2 = tex2D<uchar>(texImg2, x + shiftX, y + shiftY);
+    
+    // Search Image (img2) - Sliding Window
+    uchar v2 = tex2D<uchar>(texImg2, x + searchX, y + searchY);
     
     int binIdx = v2 * numBins + v1;
 
+    // Pointer to specific histogram
+    uint* currentHistogramBuffer = histogramBuffer + (searchIdx * numBins * numBins);
+
     // Warp Aggregation (Compute Capability 7.0+)
-    unsigned int active = __activemask();
-    unsigned int mask = __match_any_sync(active, binIdx);
+    uint active = __activemask();
+    uint mask = __match_any_sync(active, binIdx);
     int leader = __ffs(mask) - 1; // 0..31
     
     if ((threadIdx.x & 0x1f) == leader) {
@@ -151,24 +164,19 @@ void MutualInfoHist2BasedRegistration::compute(const uchar* h_imgA, const uchar*
     size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
     Check(cudaMemsetAsync(d_histogramBuffer, 0, histSize, stream));
     
-    // 1. Compute Histograms
+    // 1. Compute Histograms Batched
     dim3 block(HIST_BLOCK_DIM_X, HIST_BLOCK_DIM_Y);
-    dim3 grid(iDivUp(cropW, HIST_BLOCK_DIM_X), iDivUp(cropH, HIST_BLOCK_DIM_Y));
+    dim3 grid(iDivUp(cropW, HIST_BLOCK_DIM_X), iDivUp(cropH, HIST_BLOCK_DIM_Y), searchDim * searchDim);
     
-    for (int yy = 0; yy < searchDim; ++yy) {
-        for (int xx = 0; xx < searchDim; ++xx) {
-            uint* currHistogramBuffer = d_histogramBuffer + (yy * searchDim + xx) * numBins * numBins;
-            makeHistogramKernel2<<<grid, block, 0, stream>>>(
-                texImgA, texImgB,
-                fullW, fullH, // Full Width & Height
-                currHistogramBuffer, 
-                numBins, 
-                cropW, cropH, // ROI Dimensions
-                xx, yy,
-                searchDim / 2
-            );
-        }
-    }
+    makeHistogramBatchedKernel<<<grid, block, 0, stream>>>(
+        texImgA, texImgB,
+        fullW, fullH, // Full Width & Height
+        d_histogramBuffer, 
+        numBins, 
+        cropW, cropH, // ROI Dimensions
+        searchDim,
+        searchDim / 2
+    );
     
     // 2. Compute Entropy
     float invPixels = 1.0f / (float)(cropW * cropH);
@@ -187,7 +195,6 @@ void MutualInfoHist2BasedRegistration::compute(const uchar* h_imgA, const uchar*
     cub::KeyValuePair<int, float> hostRes;
     Check(cudaMemcpyAsync(&hostRes, d_out_ptr, sizeof(hostRes), cudaMemcpyDeviceToHost, stream));
     Check(cudaStreamSynchronize(stream)); 
-
     
     maxMI = hostRes.value; 
     int idx = hostRes.key;
