@@ -17,7 +17,7 @@ public:
     float getMaxMI() const { return maxMI; }
     int getBestX() const { return bestX; }
     int getBestY() const { return bestY; }
-    float getElapsed() const { return elapsedTime; }
+
 
 private:
     int searchDim;
@@ -42,7 +42,7 @@ private:
     float maxMI;
     int bestX;
     int bestY;
-    float elapsedTime;
+
 
     // Image Dimensions & Textures
     int fullW, fullH;

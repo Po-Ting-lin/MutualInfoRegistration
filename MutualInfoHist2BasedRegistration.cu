@@ -16,14 +16,13 @@ inline __host__ __device__ int iDivUp(int a, int b) {
 // Kernel 1: makeHistogramBatchedKernel
 // ----------------------------------------------------------------------------
 __global__ void makeHistogramBatchedKernel(
-    cudaTextureObject_t texImg1, 
-    cudaTextureObject_t texImg2, 
-    int fullW, int fullH,
-    unsigned int* __restrict__ histogramBuffer, 
-    int numBins, 
+    cudaTextureObject_t texImg1,
+    cudaTextureObject_t texImg2,
+    unsigned int* __restrict__ histogramBuffer,
+    int numBins,
     int cropW, int cropH,
     int searchDim,
-    int searchRad)    
+    int margin)
 {
     // Determine which search position this block is handling
     int searchIdx = blockIdx.z;
@@ -37,7 +36,7 @@ __global__ void makeHistogramBatchedKernel(
     if (x >= cropW || y >= cropH) return;
     
     // Template Image (img1) - Fixed Window
-    uchar v1 = tex2D<uchar>(texImg1, x + searchRad, y + searchRad);
+    uchar v1 = tex2D<uchar>(texImg1, x + margin, y + margin);
     
     // Search Image (img2) - Sliding Window
     uchar v2 = tex2D<uchar>(texImg2, x + searchX, y + searchY);
@@ -170,12 +169,11 @@ void MutualInfoHist2BasedRegistration::compute(const uchar* h_imgA, const uchar*
     
     makeHistogramBatchedKernel<<<grid, block, 0, stream>>>(
         texImgA, texImgB,
-        fullW, fullH, // Full Width & Height
-        d_histogramBuffer, 
-        numBins, 
-        cropW, cropH, // ROI Dimensions
+        d_histogramBuffer,
+        numBins,
+        cropW, cropH,
         searchDim,
-        searchDim / 2
+        margin
     );
     
     // 2. Compute Entropy
@@ -196,7 +194,7 @@ void MutualInfoHist2BasedRegistration::compute(const uchar* h_imgA, const uchar*
     Check(cudaMemcpyAsync(&hostRes, d_out_ptr, sizeof(hostRes), cudaMemcpyDeviceToHost, stream));
     Check(cudaStreamSynchronize(stream)); 
     
-    maxMI = hostRes.value; 
+    maxMI = hostRes.value;
     int idx = hostRes.key;
     bestY = idx / searchDim;
     bestX = idx % searchDim;
