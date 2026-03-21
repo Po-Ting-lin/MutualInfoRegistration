@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 #define HIST_BLOCK_DIM_X 32
-#define HIST_BLOCK_DIM_Y 32
+#define HIST_BLOCK_DIM_Y 8
 #define MAX_SEARCH_RAD 12
 // Assuming MAX_SEARCH_DIM covers 2*RAD+1 = 25
 #define MAX_SEARCH_DIM (2 * MAX_SEARCH_RAD + 1)
