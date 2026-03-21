@@ -13,24 +13,23 @@ public:
     // Compute MI for all shifts in searchDim x searchDim
     // margin: top-left margin of the template in A
     void compute(const uchar* h_imgA, const uchar* h_imgB, int margin, cudaStream_t stream = 0);
-    
+
     float getMaxMI() const { return maxMI; }
     int getBestX() const { return bestX; }
     int getBestY() const { return bestY; }
 
-
 private:
     int searchDim;
     int numBins;
-    
+
     // Device Memory
     unsigned int* d_histogramBuffer; // Size: searchDim*searchDim * 256*256
     float* d_entropyBuffer;   // Size: searchDim*searchDim
-    
+
     // CUB Temp Storage
     void* d_temp_storage;
     size_t temp_storage_bytes;
-    
+
     // Results on Device
     struct KeyValuePair {
         int key;   // Index (0 to searchDim*searchDim-1)
@@ -42,7 +41,6 @@ private:
     float maxMI;
     int bestX;
     int bestY;
-
 
     // Image Dimensions & Textures
     int fullW, fullH;
