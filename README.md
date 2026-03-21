@@ -1,28 +1,37 @@
 # Mutual Information Registration
 
-This project implements Mutual Information (MI) based image registration using CUDA. It compares the performance of CPU-based and GPU-based (Sort and Histogram) implementations.
+This project implements Mutual Information (MI) based image registration using CUDA. It compares the performance of four implementations: CPU, GPU Sort-based, GPU Histogram-based (Hist), and GPU Histogram-based v2 (Hist2).
 
 ## Build Instructions
 
 ```bash
-mkdir build
-cd build
+mkdir build && cd build
 cmake ..
-make
+make -j$(nproc)
 ```
 
 ## Run
 
-To run the registration on a single pair of images:
-
 ```bash
-./build/MutualInfoRegistration <image_size> <search_dimension>
+./build/MutualInfoRegistration <image_size> <search_dim>
+# search_dim must be odd
 ```
 
 Example:
 ```bash
 ./build/MutualInfoRegistration 1024 15
 ```
+
+Images are loaded from `img1.png` and `img2.png` in the repo root.
+
+## Methods
+
+| Method | Description |
+|--------|-------------|
+| CPU | Exhaustive search over all shifts on CPU |
+| GPU Sort | Batched: maps all shifts' pixel pairs in one kernel, sorts all segments simultaneously with CUB `DeviceSegmentedRadixSort`, computes entropy per segment with a 256-thread parallel scan + merge reduction |
+| GPU Hist | Single kernel computes joint histograms for all shifts simultaneously using shared memory tiling and warp aggregation (`__match_any_sync` + `__popc`); limited to `searchDim` ≤ 25 |
+| GPU Hist2 | 3D grid (z = shift index) writes to per-shift histogram slices, avoiding inter-shift atomic conflicts; no search radius limit |
 
 ## Benchmark
 
@@ -34,35 +43,11 @@ python3 benchmark.py
 
 ### Benchmark Results
 
-| Img Size | Search Dim | CPU (ms)   | GPU Sort (ms) | GPU Hist (ms) | Speedup Sort | Speedup Hist |
-|----------|------------|------------|---------------|---------------|--------------|--------------|
-| 128      | 5          | 5.5872     | 0.6893        | 0.0886        | 8.11         | 63.09        |
-| 128      | 9          | 18.7462    | 1.8590        | 0.1940        | 10.08        | 96.61        |
-| 128      | 13         | 35.6848    | 3.5952        | 0.3975        | 9.93         | 89.78        |
-| 128      | 17         | 60.5510    | 6.0814        | 0.7183        | 9.96         | 84.29        |
-| 128      | 21         | 92.3813    | 9.5877        | 1.0886        | 9.64         | 84.86        |
-| 128      | 25         | 131.7260   | 13.4799       | 1.5021        | 9.77         | 87.69        |
-| 256      | 5          | 11.9695    | 0.7324        | 0.1814        | 16.34        | 65.97        |
-| 256      | 9          | 30.8094    | 1.8431        | 0.4166        | 16.72        | 73.95        |
-| 256      | 13         | 71.4531    | 3.7420        | 0.8980        | 19.09        | 79.57        |
-| 256      | 17         | 111.4410   | 5.9917        | 1.8380        | 18.60        | 60.63        |
-| 256      | 21         | 163.2890   | 9.1914        | 3.4112        | 17.77        | 47.87        |
-| 256      | 25         | 230.6670   | 12.9252       | 5.5450        | 17.85        | 41.60        |
-| 512      | 5          | 21.0344    | 0.7568        | 0.3875        | 27.79        | 54.28        |
-| 512      | 9          | 67.4990    | 1.9382        | 1.3564        | 34.83        | 49.76        |
-| 512      | 13         | 140.3630   | 3.7304        | 4.0347        | 37.63        | 34.79        |
-| 512      | 17         | 241.0640   | 6.2329        | 8.1171        | 38.68        | 29.70        |
-| 512      | 21         | 358.8200   | 9.6017        | 13.7723       | 37.37        | 26.05        |
-| 512      | 25         | 512.4700   | 13.0409       | 21.9405       | 39.30        | 23.36        |
-| 1024     | 5          | 59.9758    | 1.9327        | 1.2493        | 31.03        | 48.01        |
-| 1024     | 9          | 193.8710   | 5.8089        | 4.4530        | 33.37        | 43.54        |
-| 1024     | 13         | 401.7610   | 11.8292       | 12.7291       | 33.96        | 31.56        |
-| 1024     | 17         | 708.9510   | 19.9742       | 26.6069       | 35.49        | 26.65        |
-| 1024     | 21         | 1061.9900  | 30.2389       | 46.5026       | 35.12        | 22.84        |
-| 1024     | 25         | 1466.2200  | 42.6917       | 74.0246       | 34.34        | 19.81        |
-| 2048     | 5          | 224.9940   | 6.4704        | 4.0851        | 34.77        | 55.08        |
-| 2048     | 9          | 729.9840   | 19.8157       | 12.6883       | 36.84        | 57.53        |
-| 2048     | 13         | 1562.1100  | 44.3067       | 33.0410       | 35.26        | 47.28        |
-| 2048     | 17         | 2569.1400  | 75.2106       | 69.6075       | 34.16        | 36.91        |
-| 2048     | 21         | 4084.5200  | 114.0760      | 125.2410      | 35.81        | 32.61        |
-| 2048     | 25         | 5602.4300  | 161.0440      | 203.2710      | 34.79        | 27.56        |
+Search dimension: 15×15
+
+| Img Size | CPU (ms) | GPU Sort (ms) | GPU Hist (ms) | GPU Hist2 (ms) | Speedup Sort | Speedup Hist | Speedup Hist2 |
+|----------|----------|---------------|---------------|----------------|--------------|--------------|---------------|
+| 128      | 32.41    | 0.34          | 0.35          | 0.34           | 95.6x        | 93.7x        | 95.3x         |
+| 256      | 58.43    | 1.74          | 0.43          | 0.81           | 33.6x        | 136.8x       | 72.5x         |
+| 512      | 150.0    | 9.05          | 1.87          | 2.33           | 16.6x        | 80.1x        | 64.5x         |
+| 1024     | 494.3    | 41.36         | 3.87          | 8.48           | 12.0x        | 127.8x       | 58.3x         |

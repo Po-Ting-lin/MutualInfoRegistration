@@ -1,0 +1,69 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Build
+
+```bash
+mkdir build && cd build
+cmake ..
+make -j$(nproc)
+```
+
+The binary is placed at `build/MutualInfoRegistration`. CUDA architecture is set to `sm_86` in `CMakeLists.txt` — change `CMAKE_CUDA_ARCHITECTURES` if targeting a different GPU.
+
+## Run
+
+```bash
+./build/MutualInfoRegistration <image_size> <search_dim>
+# search_dim must be odd
+# Example:
+./build/MutualInfoRegistration 1024 15
+```
+
+Images are loaded from `img1.png` and `img2.png` in the repo root (falls back to relative path).
+
+## Benchmark
+
+```bash
+python3 benchmark.py
+```
+
+## Architecture
+
+The program registers two grayscale images by exhaustively searching over a `searchDim × searchDim` grid of translational shifts and selecting the shift with maximum Mutual Information (MI). Four implementations run in sequence and their results are compared:
+
+| Method | Class | File |
+|--------|-------|------|
+| CPU baseline | — | `main.cpp` (`runCPUSearch`) |
+| Method 1: Sort-based GPU | `MutualInfoSortBasedRegistration` | `MutualInfoSortBasedRegistration.{h,cu}` |
+| Method 2: Histogram-based GPU | `MutualInfoHistBasedRegistration` | `MutualInfoHistBasedRegistration.{h,cu}` |
+| Method 3: Histogram-based GPU v2 | `MutualInfoHist2BasedRegistration` | `MutualInfoHist2BasedRegistration.{h,cu}` |
+
+### Method 1 — Sort-based (`MutualInfoSortBasedRegistration`)
+- Uses 8 CUDA streams for pipelining
+- Per shift: maps pixel pairs to joint intensity index (`A + B*256`), sorts with CUB DeviceRadixSort to get run-length counts, then computes entropy via a reduction kernel
+- One MI value per stream dispatch; loops over all `searchDim²` shifts
+
+### Method 2 — Histogram single-kernel (`MutualInfoHistBasedRegistration`)
+- Single `makeHistogramKernel` launch computes joint histograms for **all shifts simultaneously**
+- Block dimensions: 32×16; each block tiles img1 and a larger halo region of img2 into shared memory
+- Inner loop over all `searchDim²` shifts per pixel using warp aggregation (`__match_any_sync` + `__popc`) to reduce atomic contention on the shared `histogramBuffer`
+- Max search radius hard-coded to 12 → max `searchDim` = 25
+
+### Method 3 — Histogram batched (`MutualInfoHist2BasedRegistration`)
+- Uses 3D grid: `blockIdx.z` selects the search position; x/y cover the crop
+- Block dimensions: 32×32; no shared memory tiling — uses texture fetches directly
+- Each block writes to its own histogram slice in `histogramBuffer`, avoiding inter-shift atomic conflicts
+
+### MI Computation (post-histogram, both Hist methods)
+After building joint histograms, a `computeEntropyKernel` converts counts to `−p·log(p)` terms per shift, CUB `DeviceReduce::Sum` collapses each histogram to a scalar entropy, and `cub::DeviceReduce::ArgMax` finds the best shift.
+
+### Correctness check
+`printComparison` verifies Methods 2 and 3 match Method 1's result within `1e-3` MI tolerance and exact shift agreement.
+
+### Key constants and limits
+- `numBins = 256` (8-bit images, hardcoded)
+- Method 2 `MAX_SEARCH_RAD = 12` → shared memory sized for up to 25×25 search
+- Method 3 has no such static limit but uses more global atomics
+- GPU memory for histogram buffer: `searchDim² × 256² × 4 bytes` (e.g. 25²×65536×4 ≈ 164 MB for searchDim=25)
