@@ -9,14 +9,7 @@
 // in one kernel launch.  blockIdx.y selects the shift; blockIdx.x covers pixels.
 // Output: d_J_batch[step * totalPixels + pixIdx] = imgA_val + imgB_val * 256
 // ---------------------------------------------------------------------------
-__global__ void batchedJointMappingKernel(
-    const uchar*    fullImgA,
-    const uchar*    fullImgB,
-    unsigned short* d_J_batch,
-    int fullWidth,
-    int cropW, int cropH,
-    int margin, int searchDim)
-{
+__global__ void batchedJointMappingKernel(const uchar* fullImgA, const uchar* fullImgB, unsigned short* d_J_batch, int fullWidth, int cropW, int cropH, int margin, int searchDim) {
     int step   = blockIdx.y;
     int pixIdx = blockIdx.x * blockDim.x + threadIdx.x;
     int totalPixels = cropW * cropH;
@@ -51,11 +44,7 @@ __global__ void batchedJointMappingKernel(
 // ---------------------------------------------------------------------------
 #define ENTROPY_BLOCK_SIZE 256
 
-__global__ void batchedEntropyFromSortedKernel(
-    const unsigned short* d_sorted,
-    float*                d_entropy,
-    int totalPixels)
-{
+__global__ void batchedEntropyFromSortedKernel(const unsigned short* d_sorted, float* d_entropy, int totalPixels) {
     __shared__ unsigned short smem_lval[ENTROPY_BLOCK_SIZE];
     __shared__ int            smem_lcount[ENTROPY_BLOCK_SIZE];
     __shared__ unsigned short smem_rval[ENTROPY_BLOCK_SIZE];
@@ -185,16 +174,13 @@ __global__ void batchedEntropyFromSortedKernel(
 // MutualInfoSortBasedRegistration Implementation
 // ---------------------------------------------------------------------------
 
-MutualInfoSortBasedRegistration::MutualInfoSortBasedRegistration(
-    int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams)
-    : cropWidth(cropW), cropHeight(cropH), totalPixels(cropW * cropH)
-{
+MutualInfoSortBasedRegistration::MutualInfoSortBasedRegistration(int cropW, int cropH, const std::vector<cudaStream_t>& externalStreams)
+    : cropWidth(cropW), cropHeight(cropH), totalPixels(cropW * cropH) {
     // Use the first external stream for all operations
     mainStream = externalStreams.empty() ? 0 : externalStreams[0];
 }
 
-void MutualInfoSortBasedRegistration::allocateBatchBuffers(int totalSteps)
-{
+void MutualInfoSortBasedRegistration::allocateBatchBuffers(int totalSteps) {
     // Free previous allocation if size changed
     if (d_J_batch)     { Check(cudaFree(d_J_batch));     d_J_batch     = nullptr; }
     if (d_J_batch_aux) { Check(cudaFree(d_J_batch_aux)); d_J_batch_aux = nullptr; }
@@ -230,13 +216,11 @@ void MutualInfoSortBasedRegistration::allocateBatchBuffers(int totalSteps)
     allocated_totalSteps = totalSteps;
 }
 
-MutualInfoSortBasedRegistration::~MutualInfoSortBasedRegistration()
-{
+MutualInfoSortBasedRegistration::~MutualInfoSortBasedRegistration() {
     cleanup();
 }
 
-void MutualInfoSortBasedRegistration::cleanup()
-{
+void MutualInfoSortBasedRegistration::cleanup() {
     if (d_full_imgA)   { Check(cudaFree(d_full_imgA));    d_full_imgA   = nullptr; }
     if (d_full_imgB)   { Check(cudaFree(d_full_imgB));    d_full_imgB   = nullptr; }
     if (d_J_batch)     { Check(cudaFree(d_J_batch));      d_J_batch     = nullptr; }
@@ -247,10 +231,7 @@ void MutualInfoSortBasedRegistration::cleanup()
     if (d_temp_storage){ Check(cudaFree(d_temp_storage)); d_temp_storage= nullptr; }
 }
 
-void MutualInfoSortBasedRegistration::uploadImages(
-    const uchar* fullImgA, const uchar* fullImgB,
-    int width, int height, cudaStream_t stream)
-{
+void MutualInfoSortBasedRegistration::uploadImages(const uchar* fullImgA, const uchar* fullImgB, int width, int height, cudaStream_t stream) {
     if (fullWidth != width || fullHeight != height) {
         if (d_full_imgA) Check(cudaFree(d_full_imgA));
         if (d_full_imgB) Check(cudaFree(d_full_imgB));
@@ -264,64 +245,37 @@ void MutualInfoSortBasedRegistration::uploadImages(
     Check(cudaStreamSynchronize(stream));
 }
 
-void MutualInfoSortBasedRegistration::findBestMatch(
-    int searchDim, int margin,
-    float& maxMI, int& bestX, int& bestY, double& timeMs)
-{
-    maxMI = -1e9f;
-    bestX = bestY = -1;
-
-    if (searchDim > MAX_SEARCH_DIM) {
-        printf("Error: searchDim %d > MAX_SEARCH_DIM %d\n", searchDim, MAX_SEARCH_DIM);
-        return;
-    }
-
-    int totalSteps = searchDim * searchDim;
-
-    // Lazy (re)allocation if search size changed
-    if (totalSteps != allocated_totalSteps) {
-        allocateBatchBuffers(totalSteps);
-    }
-
-    Check(cudaDeviceSynchronize());
-    auto start = std::chrono::high_resolution_clock::now();
-
-    // -----------------------------------------------------------------------
-    // Step 1: Build joint index arrays for all shifts in one kernel launch
-    // -----------------------------------------------------------------------
+void MutualInfoSortBasedRegistration::launchJointMapping(int searchDim, int margin) {
     const int BLOCK = 256;
-    dim3 mapGrid(iDivUp(totalPixels, BLOCK), totalSteps);
-    batchedJointMappingKernel<<<mapGrid, BLOCK, 0, mainStream>>>(
+    int totalSteps = searchDim * searchDim;
+    dim3 grid(iDivUp(totalPixels, BLOCK), totalSteps);
+    batchedJointMappingKernel<<<grid, BLOCK, 0, mainStream>>>(
         d_full_imgA, d_full_imgB, d_J_batch,
         fullWidth, cropWidth, cropHeight, margin, searchDim);
+}
 
-    // -----------------------------------------------------------------------
-    // Step 2: Sort all segments at once with DeviceSegmentedRadixSort
-    // -----------------------------------------------------------------------
+const unsigned short* MutualInfoSortBasedRegistration::launchSegmentedSort() {
     cub::DoubleBuffer<unsigned short> db(d_J_batch, d_J_batch_aux);
     cub::DeviceSegmentedRadixSort::SortKeys(
         d_temp_storage, temp_storage_bytes,
-        db, (int)((size_t)totalSteps * totalPixels),
-        totalSteps, d_offsets, d_offsets + 1,
+        db, (int)((size_t)allocated_totalSteps * totalPixels),
+        allocated_totalSteps, d_offsets, d_offsets + 1,
         0, 16, mainStream);
+    return db.Current();
+}
 
-    // -----------------------------------------------------------------------
-    // Step 3: Compute entropy from sorted segments (one block per segment)
-    // -----------------------------------------------------------------------
-    batchedEntropyFromSortedKernel<<<totalSteps, ENTROPY_BLOCK_SIZE, 0, mainStream>>>(
-        db.Current(), d_entropy, totalPixels);
+void MutualInfoSortBasedRegistration::launchEntropyKernel(const unsigned short* sortedKeys) {
+    batchedEntropyFromSortedKernel<<<allocated_totalSteps, ENTROPY_BLOCK_SIZE, 0, mainStream>>>(
+        sortedKeys, d_entropy, totalPixels);
+}
 
-    // -----------------------------------------------------------------------
-    // Step 4: Copy results and find argmax on CPU
-    // -----------------------------------------------------------------------
+void MutualInfoSortBasedRegistration::findArgmax(int totalSteps, int searchDim, float& maxMI, int& bestX, int& bestY) {
     Check(cudaMemcpyAsync(h_entropy, d_entropy, totalSteps * sizeof(float),
                           cudaMemcpyDeviceToHost, mainStream));
     Check(cudaStreamSynchronize(mainStream));
 
-    auto end = std::chrono::high_resolution_clock::now();
-    timeMs = std::chrono::duration<double, std::milli>(end - start).count();
-
-    // Entropy is H(A,B); lower H(A,B) = better alignment, so maximize -H(A,B)
+    maxMI = -1e9f;
+    bestX = bestY = -1;
     for (int i = 0; i < totalSteps; ++i) {
         float mi = -h_entropy[i];
         if (mi > maxMI) {
@@ -330,4 +284,27 @@ void MutualInfoSortBasedRegistration::findBestMatch(
             bestY = i / searchDim;
         }
     }
+}
+
+void MutualInfoSortBasedRegistration::findBestMatch(int searchDim, int margin, float& maxMI, int& bestX, int& bestY, double& timeMs) {
+    if (searchDim > MAX_SEARCH_DIM) {
+        printf("Error: searchDim %d > MAX_SEARCH_DIM %d\n", searchDim, MAX_SEARCH_DIM);
+        maxMI = -1e9f; bestX = bestY = -1;
+        return;
+    }
+
+    int totalSteps = searchDim * searchDim;
+    if (totalSteps != allocated_totalSteps)
+        allocateBatchBuffers(totalSteps);
+
+    Check(cudaDeviceSynchronize());
+    auto start = std::chrono::high_resolution_clock::now();
+
+    launchJointMapping(searchDim, margin);
+    const unsigned short* sortedKeys = launchSegmentedSort();
+    launchEntropyKernel(sortedKeys);
+    findArgmax(totalSteps, searchDim, maxMI, bestX, bestY);
+
+    auto end = std::chrono::high_resolution_clock::now();
+    timeMs = std::chrono::duration<double, std::milli>(end - start).count();
 }

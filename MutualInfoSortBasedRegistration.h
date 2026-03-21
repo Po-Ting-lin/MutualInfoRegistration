@@ -36,4 +36,9 @@ private:
 
     void allocateBatchBuffers(int totalSteps);
     void cleanup();
+
+    void launchJointMapping(int searchDim, int margin);
+    const unsigned short* launchSegmentedSort();
+    void launchEntropyKernel(const unsigned short* sortedKeys);
+    void findArgmax(int totalSteps, int searchDim, float& maxMI, int& bestX, int& bestY);
 };
