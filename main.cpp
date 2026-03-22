@@ -1,4 +1,5 @@
 #include <vector>
+#include <filesystem>
 #include <opencv2/opencv.hpp>
 #include "MutualInfoSortBasedRegistration.h"
 #include "MutualInfoHistBasedRegistration.h"
@@ -116,18 +117,23 @@ int main(int argc, char** argv) {
 }
 
 bool loadAndResizeImages(int imageSize, cv::Mat& matA_full, cv::Mat& matB_full) {
-    std::string imgPath1 = "/home/ptl/project/CudaProjects/MutualInfoRegistration/img1.png";
-    std::string imgPath2 = "/home/ptl/project/CudaProjects/MutualInfoRegistration/img2.png";
-    
+    // Resolve image paths relative to the executable's directory
+    std::filesystem::path exeDir = std::filesystem::canonical("/proc/self/exe").parent_path();
+    std::string imgPath1 = (exeDir / "img1.png").string();
+    std::string imgPath2 = (exeDir / "img2.png").string();
+
+    // Try executable directory first, then current working directory
+    if (!std::filesystem::exists(imgPath1)){
+        imgPath1 = "img1.png";
+        imgPath2 = "img2.png";
+    }
+
     matA_full = cv::imread(imgPath1, cv::IMREAD_GRAYSCALE);
     matB_full = cv::imread(imgPath2, cv::IMREAD_GRAYSCALE);
 
-    if (matA_full.empty() || matB_full.empty()) {
-        std::cerr << "Error: Could not load images." << std::endl;
-        // Fallback for relative path
-         matA_full = cv::imread("img1.png", cv::IMREAD_GRAYSCALE);
-         matB_full = cv::imread("img2.png", cv::IMREAD_GRAYSCALE);
-         if (matA_full.empty()) return false;
+    if (matA_full.empty() || matB_full.empty()){
+        std::cerr << "Error: Could not load img1.png / img2.png" << std::endl;
+        return false;
     }
 
     cv::resize(matA_full, matA_full, cv::Size(imageSize, imageSize));
