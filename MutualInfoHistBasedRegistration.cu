@@ -2,6 +2,7 @@
 #include "cudaHelper.h"
 #include <cub/cub.cuh>
 #include <stdio.h>
+#include <stdexcept>
 
 #define HIST_BLOCK_DIM_X 32
 #define HIST_BLOCK_DIM_Y 8
@@ -123,9 +124,10 @@ MutualInfoHistBasedRegistration::MutualInfoHistBasedRegistration(int sDim, int f
     : searchDim(sDim), numBins(256), maxMI(-1e9), bestX(0), bestY(0),
       fullW(fW), fullH(fH), cropW(cW), cropH(cH), d_imgA(nullptr), d_imgB(nullptr)
 {
-    if (searchDim > MAX_SEARCH_DIM) {
-        fprintf(stderr, "Error: searchDim %d exceeds MAX_SEARCH_DIM %d\n", searchDim, MAX_SEARCH_DIM);
-        exit(1);
+    if (searchDim > MAX_SEARCH_DIM){
+        char msg[128];
+        snprintf(msg, sizeof(msg), "searchDim %d exceeds MAX_SEARCH_DIM %d", searchDim, MAX_SEARCH_DIM);
+        throw std::runtime_error(msg);
     }
     size_t histSize = (size_t)searchDim * searchDim * numBins * numBins * sizeof(unsigned int);
     Check(cudaMalloc(&d_histogramBuffer, histSize));
