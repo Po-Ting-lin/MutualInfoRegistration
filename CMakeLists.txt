@@ -19,37 +19,43 @@ find_package(OpenMP REQUIRED)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CUDA_STANDARD 17)
 
-# Helper to find source files (or list them explicitly)
-set(SOURCES 
-    main.cpp
+# Registration methods, shared by both executables
+add_library(RegistrationMethods STATIC
     MutualInfoSortBasedRegistration.cu
     MutualInfoSortBasedRegistration.h
     MutualInfoHistBasedRegistration.cu
     MutualInfoHistBasedRegistration.h
     MutualInfoHist2BasedRegistration.cu
     MutualInfoHist2BasedRegistration.h
+    NormalizedGradientFieldFFTRegistration.cu
+    NormalizedGradientFieldFFTRegistration.h
 )
 
-add_executable(MutualInfoRegistration ${SOURCES})
+add_executable(MutualInfoRegistration main.cpp)
+add_executable(CompareMethods compareMethods.cpp)
 
 # Enable Relocatable Device Code (Separable Compilation)
-set_target_properties(${PROJECT_NAME} PROPERTIES
+set_target_properties(RegistrationMethods PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
     CUDA_RESOLVE_DEVICE_SYMBOLS ON
     CXX_STANDARD 17
 )
 
 # Compile Options: -G (device debug), -g (host debug)
-target_compile_options(${PROJECT_NAME} PRIVATE
-    $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CUDA>>:-G -g>
-    $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-g>
-)
+foreach(target RegistrationMethods MutualInfoRegistration CompareMethods)
+    target_compile_options(${target} PRIVATE
+        $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CUDA>>:-G -g>
+        $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-g>
+    )
+endforeach()
 
 # Include directories
-target_include_directories(MutualInfoRegistration PRIVATE ".")
-target_include_directories(MutualInfoRegistration PRIVATE 
+target_include_directories(RegistrationMethods PUBLIC
+    "."
     ${OpenCV_INCLUDE_DIRS}
-    ${CUDA_INCLUDE_DIRS}
+    ${CUDAToolkit_INCLUDE_DIRS}
 )
 
-target_link_libraries(MutualInfoRegistration PRIVATE cufft ${OpenCV_LIBS})
+target_link_libraries(RegistrationMethods PUBLIC CUDA::cudart CUDA::cufft ${OpenCV_LIBS})
+target_link_libraries(MutualInfoRegistration PRIVATE RegistrationMethods)
+target_link_libraries(CompareMethods PRIVATE RegistrationMethods)

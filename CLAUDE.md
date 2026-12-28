@@ -10,7 +10,7 @@ cmake ..
 make -j$(nproc)
 ```
 
-The binary is placed at `build/MutualInfoRegistration`. CUDA architecture is set to `sm_86` in `CMakeLists.txt` — change `CMAKE_CUDA_ARCHITECTURES` if targeting a different GPU.
+The binaries are placed at `build/MutualInfoRegistration` and `build/CompareMethods`. CUDA architecture is set to `sm_86` in `CMakeLists.txt` — change `CMAKE_CUDA_ARCHITECTURES` if targeting a different GPU.
 
 ## Run
 
@@ -27,11 +27,13 @@ Images are loaded from `img1.png` and `img2.png` in the repo root (falls back to
 
 ```bash
 python3 benchmark.py
+python3 accuracy_test.py                 # GPU methods vs their CPU references
+./build/CompareMethods                   # MI vs NGF: known-shift accuracy and warm throughput (run in the repo root)
 ```
 
 ## Architecture
 
-The program registers two grayscale images by exhaustively searching over a `searchDim × searchDim` grid of translational shifts and selecting the shift with maximum Mutual Information (MI). Four implementations run in sequence and their results are compared:
+The program registers two grayscale images by exhaustively searching over a `searchDim × searchDim` grid of translational shifts and selecting the shift with maximum Mutual Information (MI). Four implementations run in sequence and their results are compared. A fifth one (Method 4) runs the same search with a different score, normalized gradient fields:
 
 | Method | Class | File |
 |--------|-------|------|
@@ -39,6 +41,8 @@ The program registers two grayscale images by exhaustively searching over a `sea
 | Method 1: Sort-based GPU | `MutualInfoSortBasedRegistration` | `MutualInfoSortBasedRegistration.{h,cu}` |
 | Method 2: Histogram-based GPU | `MutualInfoHistBasedRegistration` | `MutualInfoHistBasedRegistration.{h,cu}` |
 | Method 3: Histogram-based GPU v2 | `MutualInfoHist2BasedRegistration` | `MutualInfoHist2BasedRegistration.{h,cu}` |
+| CPU NGF reference | — | `main.cpp` (`runCPUNGFSearch`) |
+| Method 4: NGF with cuFFT | `NormalizedGradientFieldFFTRegistration` | `NormalizedGradientFieldFFTRegistration.{h,cu}` |
 
 ### Method 1 — Sort-based (`MutualInfoSortBasedRegistration`)
 - Uses 8 CUDA streams for pipelining
@@ -56,11 +60,18 @@ The program registers two grayscale images by exhaustively searching over a `sea
 - Block dimensions: 32×32; no shared memory tiling — uses texture fetches directly
 - Each block writes to its own histogram slice in `histogramBuffer`, avoiding inter-shift atomic conflicts
 
+### Method 4 — NGF-FFT (`NormalizedGradientFieldFFTRegistration`)
+- 2D, translation-only port of https://github.com/MIDA-group/cross_sim_ngf (squared mode)
+- Score = mean of `(nA · nB)²` over the crop; expands into 3 cross-correlations of the planes `nx²`, `√2·nx·ny`, `ny²`
+- One batched R2C (6 planes), spectra summed over channels, one C2R; time does not depend on `searchDim`
+- The FFT is unpadded: `searchDim - 1 + cropSize <= imageSize`, so no searched shift wraps around
+- `epsilon` (constructor argument) defaults to the reference value 1e-5; noisy images need smoothing before registration
+
 ### MI Computation (post-histogram, both Hist methods)
 After building joint histograms, a `computeEntropyKernel` converts counts to `−p·log(p)` terms per shift, CUB `DeviceReduce::Sum` collapses each histogram to a scalar entropy, and `cub::DeviceReduce::ArgMax` finds the best shift.
 
 ### Correctness check
-`printComparison` verifies Methods 2 and 3 match Method 1's result within `1e-3` MI tolerance and exact shift agreement.
+`printComparison` verifies Methods 2 and 3 match Method 1's result within `1e-3` MI tolerance and exact shift agreement. `printNGFComparison` checks the whole score map of Method 4 against the CPU NGF search (`1e-4`).
 
 ### Key constants and limits
 - `numBins = 256` (8-bit images, hardcoded)

@@ -6,6 +6,7 @@ EXECUTABLE = "./build/MutualInfoRegistration"
 IMAGE_SIZES = [128, 256, 512, 1024]
 SEARCH_DIM = 15
 MI_TOLERANCE = 1e-3
+NGF_TOLERANCE = 1e-4
 
 
 def parse_result(output):
@@ -21,6 +22,9 @@ def parse_result(output):
         "Sort":  r"GPU \(Sort\) Max MI:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
         "Hist":  r"GPU \(Hist\) Max MI:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
         "Hist2": r"GPU \(Hist2\) Max MI:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
+        # Method 4 has its own score, so it is compared with the CPU NGF search
+        "CPU_NGF": r"CPU Max NGF:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
+        "NGF":     r"GPU \(NGF-FFT\) Max NGF:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
     }
 
     for name, pat in patterns.items():
@@ -39,21 +43,21 @@ def parse_result(output):
     return methods
 
 
-def check_match(cpu, gpu, name):
+def check_match(cpu, gpu, name, metric="MI", tolerance=MI_TOLERANCE):
     """Compare a GPU method result against CPU. Returns (passed, message)."""
     if gpu is None:
         return True, f"  [SKIP] {name} (searchDim exceeds limit)"
 
     mi_diff = abs(cpu["mi"] - gpu["mi"])
     shift_match = cpu["shift_x"] == gpu["shift_x"] and cpu["shift_y"] == gpu["shift_y"]
-    passed = mi_diff < MI_TOLERANCE and shift_match
+    passed = mi_diff < tolerance and shift_match
 
     status = "PASS" if passed else "FAIL"
     msg = (
         f"  [{status}] {name}: "
-        f"MI={gpu['mi']:.6f} [{gpu['shift_x']}, {gpu['shift_y']}]"
-        f"  (CPU: MI={cpu['mi']:.6f} [{cpu['shift_x']}, {cpu['shift_y']}], "
-        f"MI diff={mi_diff:.2e})"
+        f"{metric}={gpu['mi']:.6f} [{gpu['shift_x']}, {gpu['shift_y']}]"
+        f"  (CPU: {metric}={cpu['mi']:.6f} [{cpu['shift_x']}, {cpu['shift_y']}], "
+        f"{metric} diff={mi_diff:.2e})"
     )
     return passed, msg
 
@@ -91,6 +95,16 @@ def main():
         for method_key, method_name in [("Sort", "Method 1 (Sort)"), ("Hist", "Method 2 (Hist)"), ("Hist2", "Method 3 (Hist2)")]:
             gpu = methods.get(method_key)
             passed, msg = check_match(cpu, gpu, method_name)
+            print(msg)
+            if not passed:
+                all_passed = False
+
+        # Method 4 (NGF-FFT)
+        if "CPU_NGF" not in methods or "NGF" not in methods:
+            print("  [ERROR] Could not parse NGF result")
+            all_passed = False
+        else:
+            passed, msg = check_match(methods["CPU_NGF"], methods["NGF"], "Method 4 (NGF-FFT)", "NGF", NGF_TOLERANCE)
             print(msg)
             if not passed:
                 all_passed = False

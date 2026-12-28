@@ -5,6 +5,7 @@
 #include "MutualInfoSortBasedRegistration.h"
 #include "MutualInfoHistBasedRegistration.h"
 #include "MutualInfoHist2BasedRegistration.h"
+#include "NormalizedGradientFieldFFTRegistration.h"
 
 float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
 float computeFullMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
@@ -15,7 +16,10 @@ void preparePinnedMemory(int imageSize, const cv::Mat& matA_full, const cv::Mat&
 void runMethod1(int cropSize, int imageSize, int searchDim, int margin, const std::vector<cudaStream_t>& streams, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime);
 bool runMethod2(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime);
 void runMethod3(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime);
+void runCPUNGFSearch(int searchDim, int cropSize, int margin, const cv::Mat& matA_full, const cv::Mat& matB_full, std::vector<float>& scoreMap, float& maxNGF, int& bestX, int& bestY, double& totalTime);
+void runMethod4(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, std::vector<float>& scoreMap, float& maxNGF, int& bestX, int& bestY, double& totalTime);
 void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, bool method2Ok, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2, float maxMI_GPU3, int bestX_GPU3, int bestY_GPU3, double totalTimeGPU3);
+void printNGFComparison(int margin, const std::vector<float>& scoreMapCPU, float maxNGF_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, const std::vector<float>& scoreMapGPU, float maxNGF_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU);
 
 int main(int argc, char** argv) {
     if (argc < 3) {
@@ -107,7 +111,23 @@ int main(int argc, char** argv) {
     double totalTimeGPU3;
     runMethod3(imageSize, searchDim, cropSize, margin, streams[0], ptrA_full, ptrB_full, maxMI_GPU3, bestX_GPU3, bestY_GPU3, totalTimeGPU3);
 
-    // 7. Cleanup
+    // 8. Run NGF on CPU (reference for Method 4) and Method 4 (NGF with cuFFT)
+    std::vector<float> scoreMapNGF_CPU;
+    float maxNGF_CPU;
+    int bestX_NGF_CPU;
+    int bestY_NGF_CPU;
+    double totalTimeNGF_CPU;
+    runCPUNGFSearch(searchDim, cropSize, margin, matA_full, matB_full, scoreMapNGF_CPU, maxNGF_CPU, bestX_NGF_CPU, bestY_NGF_CPU, totalTimeNGF_CPU);
+
+    std::cout << "Starting GPU Method 4 (NGF-FFT)..." << std::endl;
+    std::vector<float> scoreMapNGF_GPU;
+    float maxNGF_GPU;
+    int bestX_NGF_GPU;
+    int bestY_NGF_GPU;
+    double totalTimeNGF_GPU;
+    runMethod4(imageSize, searchDim, cropSize, margin, streams[0], ptrA_full, ptrB_full, scoreMapNGF_GPU, maxNGF_GPU, bestX_NGF_GPU, bestY_NGF_GPU, totalTimeNGF_GPU);
+
+    // 9. Cleanup
     Check(cudaFreeHost(ptrA_full));
     Check(cudaFreeHost(ptrB_full));
     
@@ -116,12 +136,13 @@ int main(int argc, char** argv) {
         Check(cudaStreamDestroy(streams[i]));
     }
     
-    // 8. Comparison
+    // 10. Comparison
     printComparison(searchDim, margin,
                     maxMI_CPU, bestX_CPU, bestY_CPU, totalTimeCPU,
                     maxMI_GPU, bestX_GPU, bestY_GPU, totalTimeGPU,
                     method2Ok, maxMI_GPU2, bestX_GPU2, bestY_GPU2, totalTimeGPU2,
                     maxMI_GPU3, bestX_GPU3, bestY_GPU3, totalTimeGPU3);
+    printNGFComparison(margin, scoreMapNGF_CPU, maxNGF_CPU, bestX_NGF_CPU, bestY_NGF_CPU, totalTimeNGF_CPU, scoreMapNGF_GPU, maxNGF_GPU, bestX_NGF_GPU, bestY_NGF_GPU, totalTimeNGF_GPU);
 
     return 0;
 }
@@ -225,6 +246,20 @@ void runMethod3(int imageSize, int searchDim, int cropSize, int margin, cudaStre
     bestY = mi3.getBestY();
 }
 
+void runMethod4(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, std::vector<float>& scoreMap, float& maxNGF, int& bestX, int& bestY, double& totalTime) {
+    NormalizedGradientFieldFFTRegistration ngf(searchDim, imageSize, imageSize, cropSize, cropSize);
+
+    auto startSearch = std::chrono::high_resolution_clock::now();
+    ngf.compute(ptrA_full, ptrB_full, margin, stream);
+    auto endSearch = std::chrono::high_resolution_clock::now();
+    totalTime = std::chrono::duration<double, std::milli>(endSearch - startSearch).count();
+
+    scoreMap.assign(ngf.getScoreMap(), ngf.getScoreMap() + searchDim * searchDim);
+    maxNGF = ngf.getMaxNGF();
+    bestX = ngf.getBestX();
+    bestY = ngf.getBestY();
+}
+
 void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, bool method2Ok, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2, float maxMI_GPU3, int bestX_GPU3, int bestY_GPU3, double totalTimeGPU3){
     int shiftX_CPU = bestX_CPU - margin;
     int shiftY_CPU = bestY_CPU - margin;
@@ -277,6 +312,29 @@ void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, 
         std::cout << "  [PASS] Method 3 matches Method 1!" << std::endl;
     } else {
         std::cout << "  [FAIL] Method 3 mismatch!" << std::endl;
+    }
+}
+
+// NGF scores are not comparable with MI values, so Method 4 is checked against its own CPU reference
+void printNGFComparison(int margin, const std::vector<float>& scoreMapCPU, float maxNGF_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, const std::vector<float>& scoreMapGPU, float maxNGF_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU) {
+    float maxMapDiff = 0.0f;
+    for (size_t i = 0; i < scoreMapCPU.size(); ++i) {
+        maxMapDiff = std::max(maxMapDiff, std::fabs(scoreMapCPU[i] - scoreMapGPU[i]));
+    }
+
+    std::cout << "\nNGF (Method 4):" << std::endl;
+    std::cout << "  CPU (NGF) Time:     " << totalTimeCPU << " ms" << std::endl;
+    std::cout << "  GPU (NGF-FFT) Time: " << totalTimeGPU << " ms" << std::endl;
+    std::cout << "  Speedup (NGF-FFT vs CPU NGF): " << totalTimeCPU / totalTimeGPU << "x" << std::endl;
+    std::cout << "  CPU Max NGF:           " << maxNGF_CPU << " [" << bestX_CPU - margin << ", " << bestY_CPU - margin << "]" << std::endl;
+    std::cout << "  GPU (NGF-FFT) Max NGF: " << maxNGF_GPU << " [" << bestX_GPU - margin << ", " << bestY_GPU - margin << "]" << std::endl;
+    std::cout << "  Score map max diff:    " << maxMapDiff << std::endl;
+
+    if (maxMapDiff < 1e-4f && bestX_CPU == bestX_GPU && bestY_CPU == bestY_GPU) {
+        std::cout << "  [PASS] Method 4 matches CPU NGF!" << std::endl;
+    }
+    else {
+        std::cout << "  [FAIL] Method 4 mismatch!" << std::endl;
     }
 }
 
@@ -394,4 +452,58 @@ void runCPUSearch(int searchDim, int cropSize, const cv::Mat& matA_crop, const c
     //     }
     //     printf("\n");
     // }
+}
+
+// Direct evaluation of the squared NGF similarity: mean of (nA . nB)^2 over the template, n = grad / sqrt(|grad|^2 + eps^2)
+void runCPUNGFSearch(int searchDim, int cropSize, int margin, const cv::Mat& matA_full, const cv::Mat& matB_full, std::vector<float>& scoreMap, float& maxNGF, int& bestX, int& bestY, double& totalTime) {
+    std::cout << "Starting CPU NGF Search..." << std::endl;
+    auto start = std::chrono::high_resolution_clock::now();
+
+    auto computeGradientField = [](const cv::Mat& img) {
+        cv::Mat field(img.size(), CV_32FC2);
+        auto pixel = [&](int x, int y) { return (x < 0 || x >= img.cols || y < 0 || y >= img.rows) ? 0.0f : img.at<uchar>(y, x) / 255.0f; };
+        for (int y = 0; y < img.rows; ++y) {
+            for (int x = 0; x < img.cols; ++x) {
+                const float gx = 0.5f * (pixel(x + 1, y) - pixel(x - 1, y));
+                const float gy = 0.5f * (pixel(x, y + 1) - pixel(x, y - 1));
+                const float norm = std::sqrt(gx * gx + gy * gy + 1e-5f * 1e-5f);
+                field.at<cv::Vec2f>(y, x) = cv::Vec2f(gx / norm, gy / norm);
+            }
+        }
+        return field;
+    };
+    const cv::Mat fieldA = computeGradientField(matA_full);
+    const cv::Mat fieldB = computeGradientField(matB_full);
+
+    scoreMap.assign(searchDim * searchDim, 0.0f);
+    maxNGF = -1e9f;
+    bestX = -1;
+    bestY = -1;
+    for (int dy = 0; dy < searchDim; ++dy) {
+        for (int dx = 0; dx < searchDim; ++dx) {
+            double sum = 0.0;
+            for (int y = 0; y < cropSize; ++y) {
+                const cv::Vec2f* rowA = fieldA.ptr<cv::Vec2f>(y + margin) + margin;
+                const cv::Vec2f* rowB = fieldB.ptr<cv::Vec2f>(y + dy) + dx;
+                float rowSum = 0.0f;
+                for (int x = 0; x < cropSize; ++x) {
+                    const float dot = rowA[x][0] * rowB[x][0] + rowA[x][1] * rowB[x][1];
+                    rowSum += dot * dot;
+                }
+                sum += rowSum;
+            }
+
+            const float score = (float)(sum / ((double)cropSize * cropSize));
+            scoreMap[dy * searchDim + dx] = score;
+            if (score > maxNGF) {
+                maxNGF = score;
+                bestX = dx;
+                bestY = dy;
+            }
+        }
+    }
+
+    auto end = std::chrono::high_resolution_clock::now();
+    totalTime = std::chrono::duration<double, std::milli>(end - start).count();
+    std::cout << "CPU NGF Search Complete. Time: " << totalTime << " ms" << std::endl;
 }
