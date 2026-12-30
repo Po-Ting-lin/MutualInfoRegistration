@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>cross_sim NGF 圖解</title>
+<meta name="claude:search" content="互動式圖解，說明 normalized gradient fields（NGF）如何比較兩張影像的邊緣方向，以及如何用 FFT 加速。可以拖曳黃框，也能調整夾角、epsilon 和雜訊強度。深青色標題區配上邊緣方向圖，也列出實測的適用情況。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#171717,#f1f1f1);--soft:light-dark(#565656,#b9b9b9);--line:light-dark(#d9d9d9,#3a3a3a);--cell:light-dark(#ececec,#2a2a2a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Figtree,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+h1,h2,h3,p,figure,ol,ul{margin:0}
+h1{font-size:clamp(32px,4.4vw,50px);line-height:1.15;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.25;font-weight:800;text-wrap:balance}
+h3{font-size:17px;line-height:1.4;font-weight:700}
+p{max-width:44em;text-wrap:pretty}
+a{color:inherit;text-underline-offset:3px}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto;display:grid;gap:clamp(18px,2.2vw,28px)}
+.in>*{grid-column:1/-1}
+.hero{background:var(--field);color:#fff}
+.alt{background:light-dark(#f4f4f4,#1c1c1c)}
+.lead{font-size:18px}
+.row{display:grid;gap:clamp(14px,2vw,28px);grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
+.three{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stackp{display:grid;gap:12px;align-content:start}
+figure{display:grid;gap:8px;align-content:start}
+figcaption{font-size:15px;line-height:1.5}
+.soft{color:var(--soft);font-size:15px}
+.hero .soft{color:#fff}
+.pic{position:relative;aspect-ratio:1;background:var(--cell);touch-action:none}
+.pic canvas,.pic svg{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
+.box{position:absolute;outline:3px solid var(--hot);box-shadow:0 0 0 5px #0009;cursor:grab;touch-action:none}
+.box.fixed{cursor:default}
+svg.sq{width:100%;aspect-ratio:1;display:block}
+svg text{font-family:inherit;font-weight:600}
+.map rect{cursor:pointer}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}
+.ctl label{display:flex;gap:12px;align-items:center;min-height:44px;font-variant-numeric:tabular-nums}
+.ctl b{min-width:2.2em}
+input[type=range]{width:180px;height:44px;accent-color:var(--knob,var(--mark));margin:0}
+.hero input[type=range]{--knob:var(--hot)}
+button{font:inherit;font-weight:700;min-height:44px;padding:6px 18px;border:0;border-radius:6px;background:var(--mark);color:var(--bg);cursor:pointer}
+.hero button{background:var(--hot);color:#111}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}.hero :focus-visible{outline-color:#fff}
+.num{font-variant-numeric:tabular-nums}
+.swatch{display:inline-block;width:22px;height:22px;border:1px solid #8888;vertical-align:-5px}
+.fit{display:grid;gap:14px}
+.fit div{display:grid;grid-template-columns:minmax(0,21em) minmax(0,1fr) 4.2em;gap:4px 18px;align-items:center}
+.fit i{position:relative;height:14px;background:var(--cell);display:block}
+.fit i::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);background:var(--mark);border-radius:0 4px 4px 0}
+.fit i::after{content:"";position:absolute;top:-5px;bottom:-5px;left:calc(var(--b) - 1.5px);width:3px;background:var(--ink)}
+.fit b{text-align:right;font-variant-numeric:tabular-nums}
+.steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:18px 34px}
+.steps li{position:relative;border-top:3px solid var(--mark);padding-top:10px;font-size:15px;line-height:1.6}
+.steps b{display:block;font-size:17px}
+.steps li+li::before{content:"";position:absolute;left:-23px;top:-8px;border-left:11px solid var(--mark);border-block:6.5px solid transparent}
+.foot{border-top:1px solid var(--line);font-size:15px;color:var(--soft)}
+@media(max-width:940px){.row{grid-template-columns:repeat(2,minmax(0,1fr))}.keep3{grid-template-columns:repeat(3,minmax(0,1fr))}.wide1{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.fit div{grid-template-columns:minmax(0,1fr) 4.2em}.fit span{grid-column:1/-1}.three:not(.keep3){grid-template-columns:minmax(0,1fr)}.ctl label{width:100%}input[type=range]{flex:1;width:auto}.keep3{gap:10px}}
+
+@media(max-width:1210px){.steps li+li::before{display:none}}
+:root{--field:#0b5d63;--deep:#05363a;--hot:#ffd84d;--mark:light-dark(#0b5d63,#74d3d6);--neg:light-dark(#c25a16,#ffab78)}
+.big{font-size:clamp(20px,2.4vw,28px);font-weight:800;line-height:1.35}
+.bars{display:grid;gap:16px}.bars div{display:grid;grid-template-columns:minmax(0,1fr) 3em;gap:2px 14px;align-items:center}.bars span{grid-column:1/-1;font-size:15px}
+.bars i{height:16px;background:linear-gradient(var(--mark),var(--mark)) 0/var(--v) 100% no-repeat var(--cell)}.bars b{text-align:right}
+.tri{display:grid;gap:18px;max-width:900px}
+.tri>div{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 1.2em minmax(0,1fr) 1.2em minmax(0,1fr);gap:clamp(6px,1.4vw,18px);align-items:center;text-align:center}
+.tri .name{text-align:left;font-weight:700}.tri .op{font-size:24px;font-weight:800}.tri .sum{border-top:3px solid var(--ink);padding-top:18px}.tri .sum .name{grid-column:1/6}
+.tri .head{font-size:15px;font-weight:700}
+@media(max-width:560px){.tri>div{grid-template-columns:minmax(0,1fr) 1em minmax(0,1fr) 1em minmax(0,1fr)}.tri .name{grid-column:1/-1}.tri .sum .name{grid-column:1/5}.tri .head .name{display:none}}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="in">
+<h1>cross_sim NGF：不看灰階，只看邊緣方向</h1>
+<p class="lead">同一個構造在兩張圖裡的灰階可以完全不同，但邊緣的位置和方向是一樣的。拖曳 B 上的黃框，或拉動滑桿，看兩邊的邊緣何時對上。</p>
+<div class="row">
+<figure><div class="pic"><canvas id="imgA" role="img" aria-label="影像 A、邊緣方向與固定的 template"></canvas><svg id="tickA" viewBox="0 0 28 28" aria-hidden="true"></svg><div id="tpl" class="box fixed"></div></div><figcaption><b>影像 A</b><br>短線是梯度方向，垂直於邊緣</figcaption></figure>
+<figure><div class="pic"><canvas id="imgB" role="img" aria-label="影像 B、邊緣方向與可移動的搜尋窗"></canvas><svg id="tickB" viewBox="0 0 28 28" aria-hidden="true"></svg><div id="win" class="box"></div></div><figcaption><b>影像 B</b><br>灰階不同，短線的方向卻一樣</figcaption></figure>
+<figure><svg id="agree" class="sq" role="img" aria-label="黃框內每個像素的方向一致程度"></svg><figcaption><b>黃框內每個像素的一致程度</b><br>越白代表兩邊方向越平行</figcaption></figure>
+<figure><svg id="map" class="sq map" role="img" aria-label="81 個位移各自的 NGF 分數"></svg><figcaption><b>每個位移的分數</b>，越白越高<br><span id="read" class="num"></span></figcaption></figure>
+</div>
+<div class="ctl"><label for="dx">左右 dx <input type="range" id="dx" min="-4" max="4" step="1" value="-3"><b id="dxv" class="num">−3</b></label><label for="dy">上下 dy <input type="range" id="dy" min="-4" max="4" step="1" value="3"><b id="dyv" class="num">+3</b></label><button type="button" id="best">移到最佳位移</button></div>
+<p>一個位移的分數，就是第三張圖所有像素的<b>平均</b>。沒有邊緣的地方是 0 分，方向一致的邊緣是 1 分。</p>
+</div></header>
+
+<section class="band"><div class="in">
+<h2>一個像素的分數：兩個方向有多平行</h2>
+<div class="row two wide1">
+<figure><svg id="dial" viewBox="0 0 300 200" style="width:100%;max-width:460px" role="img" aria-label="A 與 B 的梯度方向與夾角"></svg></figure>
+<div class="stackp"><div class="ctl"><label for="ang">夾角 <input type="range" id="ang" min="0" max="180" step="5" value="35"><b id="angv" class="num"></b></label></div>
+<p class="big num" id="angs"></p>
+<p>分數是兩個單位向量內積的平方，也就是 cos²。0° 和 180° 都是 1 分，所以<b>一邊由暗到亮、另一邊由亮到暗也算對上</b>，反相的影像不需要特別處理。90° 是 0 分。</p></div>
+</div></div></section>
+
+<section class="band alt"><div class="in">
+<h2>正規化：強邊緣和弱邊緣一樣重要</h2>
+<div class="row two wide1">
+<div class="stackp"><p>梯度先除以自己的長度，只留下方向：</p><p class="big">n = ∇I ÷ √(|∇I|² + ε²)</p><p>ε 決定多弱的梯度可以忽略。預設的 0.00001 幾乎不忽略任何東西，連雜訊都會被放大成完整長度。調大 ε，弱邊緣和雜訊會一起縮短。</p><div class="ctl"><label for="eps">ε <input type="range" id="eps" min="-5" max="-1" step="0.25" value="-5"><b id="epsv" class="num"></b></label></div></div>
+<div class="stackp"><h3>正規化後的長度</h3><div class="bars" id="lens"></div></div>
+</div></div></section>
+
+<section class="band"><div class="in">
+<h2>雜訊是它最大的弱點</h2>
+<p>平坦區域原本沒有方向，加上雜訊後，每個像素都冒出一個隨機方向，也都有滿分的資格。兩個隨機方向的 cos² 平均是 0.5，所以整張分數圖都被墊高，正確位置越來越不明顯。示範影像的邊緣占比高，會比真實影像撐得久。</p>
+<div class="ctl"><label for="sig">雜訊強度 σ <input type="range" id="sig" min="0" max="60" step="5" value="25"><b id="sigv" class="num"></b></label></div>
+<div class="row three keep3">
+<figure><div class="pic"><canvas id="nA" role="img" aria-label="加上雜訊的影像 A"></canvas><svg id="nTA" viewBox="0 0 28 28" aria-hidden="true"></svg></div><figcaption>影像 A</figcaption></figure>
+<figure><div class="pic"><canvas id="nB" role="img" aria-label="加上雜訊的影像 B"></canvas><svg id="nTB" viewBox="0 0 28 28" aria-hidden="true"></svg></div><figcaption>影像 B</figcaption></figure>
+<figure><svg id="nMap" class="sq" role="img" aria-label="有雜訊時每個位移的分數"></svg><figcaption>分數圖，顏色越濃越高（固定 0 到 1）</figcaption></figure>
+</div>
+<p id="nSay" class="num"></p>
+<p><b>先平滑再對位就能改善。</b>實測同對比、雜訊 σ = 25 的 256² 影像，直接做只有 0.5% 找對，先做 σ = 2 的 Gaussian 平滑後是 99.5%。</p>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>為什麼快：一個平方拆成三次 cross-correlation</h2>
+<p>把 cos² 展開，A 和 B 就能分開，變成三組「A 的圖 × B 的圖」再相加。每一組都是普通的 cross-correlation，可以用 FFT 一次得到所有位移。圖中顏色越濃數值越大，橘色是負值。</p>
+<div class="tri" id="tri"></div>
+<p>總共 6 次 FFT。三組在頻率域就能先相加，所以只需要 <b>1 次 inverse FFT</b>，而 CMIF 用 16 bins 要 256 次。1024² 影像約 0.45 ms，找 ±7 和找 ±25 一樣快。</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>最適合：邊緣清楚、雜訊低的影像</h2>
+<p>實測找到完全正確位移的比例。細直線標出 MI、CMIF、CR、NGF 四種方法中最好的成績。</p>
+<div class="fit" id="fit"></div>
+<div class="row two wide1"><div class="stackp"><h3>適合</h3><p>跨模態影像，尤其是亮度不均時：亮度慢慢變化對邊緣方向的影響很小。四種方法裡也是它最快。</p></div><div class="stackp"><h3>不適合</h3><p>有雜訊又不能平滑的影像，以及邊緣很少的小圖。同對比、低雜訊的 128² 影像上，它是 84.5%，另外三種都是 100%。</p></div></div>
+</div></section>
+<footer class="band foot"><div class="in"><p>互動圖是 28×28 的合成影像，數字由頁面即時計算；最上方的示範沒有加雜訊。實測每列 200 次、搜尋 ±12，除另外註明外為 256² 影像；速度在 RTX 3080 上量測，跨模態影像只有一對 T1/PD 腦部 MRI。</p><p>方法出自 Öfverstedt、Lindblad、Sladoje：<a href="https://arxiv.org/abs/2110.10156">Cross-Sim-NGF: FFT-Based Global Rigid Multimodal Alignment of Image Volumes using Normalized Gradient Fields</a>（<a href="https://github.com/MIDA-group/cross_sim_ngf">程式碼</a>）。原版處理 3D 影像，也搜尋旋轉；這裡說明的是只有 2D 平移的版本。</p></div></footer>
+<script>
+{
+// 示範影像：N×N 的合成影像。A 取中間 T×T 當 template，在 B 上搜尋 S×S 個位移。
+const N = 28, M = 4, T = 20, S = 9, TRUE = [2, -1];
+const range = n => [...Array(n).keys()];
+const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const gauss = r => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+const inside = (x, y, cx, cy, a, b) => ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2 < 1;
+// 0 背景、1 外圈、2 主體、3 內部構造
+const label = (x, y) => inside(x, y, 11.5, 15.5, 2.7, 3.7) || (x >= 16 && x <= 18 && y >= 9 && y <= 12) ? 3 : inside(x, y, 14, 14, 7.4, 7.6) ? 2 : inside(x, y, 14, 14, 9.2, 9.4) ? 1 : 0;
+const makeImage = (level, [sx, sy], sigma, seed) => { const r = rng(seed); return range(N * N).map(i => { const x = i % N - sx, y = (i / N | 0) - sy; return Math.max(0, Math.min(255, Math.round(level(label(x, y), x) + sigma * gauss(r)))); }); };
+const mapShifts = f => range(S * S).map(i => f(i % S - M, (i / S | 0) - M));
+const argmax = v => v.indexOf(Math.max(...v));
+// 走訪目前位移下的所有像素配對
+const eachPair = (dx, dy, f) => { for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) f((y + M) * N + x + M, (y + M + dy) * N + x + M + dx, y * T + x); };
+// 正規化梯度 n = ∇I / sqrt(|∇I|² + ε²)，梯度 = 中央差分，灰階換算到 [0, 1]
+const normalizedGradient = (img, eps) => { const at = (x, y) => img[Math.max(0, Math.min(N - 1, y)) * N + Math.max(0, Math.min(N - 1, x))]; return range(N * N).map(i => { const x = i % N, y = i / N | 0, gx = (at(x + 1, y) - at(x - 1, y)) / 510, gy = (at(x, y + 1) - at(x, y - 1)) / 510, q = 1 / Math.sqrt(gx * gx + gy * gy + eps * eps); return [gx * q, gy * q]; }); };
+const features = n => [n.map(v => v[0] * v[0]), n.map(v => Math.SQRT2 * v[0] * v[1]), n.map(v => v[1] * v[1])];
+const correlate = (a, b, dx, dy) => { let s = 0; eachPair(dx, dy, (i, j) => { s += a[i] * b[j]; }); return s / (T * T); };
+const ngfScore = (na, nb, dx, dy) => { let s = 0; eachPair(dx, dy, (i, j) => { s += (na[i][0] * nb[j][0] + na[i][1] * nb[j][1]) ** 2; }); return s / (T * T); };
+const blur = (img, sigma) => { const w = range(7).map(k => Math.exp(-((k - 3) ** 2) / (2 * sigma * sigma))), t = w.reduce((a, b) => a + b), c = v => Math.max(0, Math.min(N - 1, v)); const h = img.map((_, i) => w.reduce((s, q, k) => s + q * img[(i / N | 0) * N + c(i % N + k - 3)], 0) / t); return h.map((_, i) => Math.round(w.reduce((s, q, k) => s + q * h[c((i / N | 0) + k - 3) * N + i % N], 0) / t)); };
+const $ = id => document.getElementById(id);
+const st = { dx: -3, dy: 3 };
+const gray = v => `rgb(${v},${v},${v})`;
+const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+// 以真實灰階畫出影像
+const drawGray = (id, img) => { const c = $(id), g = c.getContext('2d'); c.width = c.height = N; const d = g.createImageData(N, N); img.forEach((v, i) => d.data.set([v, v, v, 255], 4 * i)); g.putImageData(d, 0, 0); };
+// 用 CSS 顏色把數值畫成格子圖；color(v) 回傳 CSS 顏色
+const drawCells = (svg, vals, w, color, extra = () => '') => { svg.setAttribute('viewBox', `0 0 ${w} ${vals.length / w}`); svg.innerHTML = vals.map((v, i) => `<rect x="${i % w + .03}" y="${(i / w | 0) + .03}" width=".94" height=".94" style="fill:${color(v)}" ${extra(v, i)}/>`).join(''); };
+const mix = (p, hi, lo) => `color-mix(in oklab, ${hi} ${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%, ${lo})`;
+const onBand = p => mix(p, '#fff', 'var(--deep)');
+const onPage = p => mix(p, 'var(--mark)', 'var(--cell)');
+// 位移的分數圖：滑過顯示數值，點一下就移到該位移
+const scoreMap = (svgId, readId, vals, color, fmt, onPick) => {
+    const svg = $(svgId), read = $(readId);
+    const say = i => { read.textContent = `dx ${signed(i % S - M)}，dy ${signed((i / S | 0) - M)}：${fmt(vals[i])}`; };
+    const here = () => (st.dy + M) * S + st.dx + M;
+    drawCells(svg, vals, S, color, (v, i) => `data-i="${i}"`);
+    svg.insertAdjacentHTML('beforeend', '<rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:#000;stroke-width:.26"/><rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:var(--hot);stroke-width:.15"/>');
+    svg.onpointermove = e => { if (e.target.dataset.i) say(+e.target.dataset.i); };
+    svg.onpointerleave = () => say(here());
+    if (onPick) svg.onclick = e => { if (e.target.dataset.i) { const i = +e.target.dataset.i; onPick(i % S - M, (i / S | 0) - M); } };
+    return () => { svg.querySelectorAll('.cur').forEach(r => { r.setAttribute('x', st.dx + M); r.setAttribute('y', st.dy + M); }); say(here()); };
+};
+const place = (el, dx, dy) => { el.style.cssText = `left:${(M + dx) / N * 100}%;top:${(M + dy) / N * 100}%;width:${T / N * 100}%;height:${T / N * 100}%`; };
+// 滑桿、按鈕、拖曳黃框都會改變同一組位移
+const wire = (best, render) => {
+    const go = (dx, dy) => { const c = v => Math.max(-M, Math.min(M, v)); st.dx = c(dx); st.dy = c(dy); $('dx').value = st.dx; $('dy').value = st.dy; $('dxv').textContent = signed(st.dx); $('dyv').textContent = signed(st.dy); place($('win'), st.dx, st.dy); render(); };
+    $('dx').oninput = $('dy').oninput = () => go(+$('dx').value, +$('dy').value);
+    $('best').onclick = () => go(best % S - M, (best / S | 0) - M);
+    let from = null;
+    $('win').onpointerdown = e => { from = [e.clientX, e.clientY, st.dx, st.dy]; $('win').setPointerCapture(e.pointerId); e.preventDefault(); };
+    $('win').onpointermove = e => { if (!from) return; const u = $('win').parentNode.clientWidth / N; go(from[2] + Math.round((e.clientX - from[0]) / u), from[3] + Math.round((e.clientY - from[1]) / u)); };
+    $('win').onpointerup = $('win').onpointercancel = () => { from = null; };
+    place($('tpl'), 0, 0);
+    return go;
+};
+const drawFit = rows => { $('fit').innerHTML = rows.map(([name, v, best]) => `<div><span>${name}</span><i style="--v:${v}%;--b:${best}%"></i><b>${v}%</b></div>`).join(''); };
+const LA = [25, 215, 130, 70], LB = [35, 90, 225, 160], EPS = 1e-5;
+const make = (sigma, seed) => [makeImage(l => LA[l], [0, 0], sigma, seed), makeImage(l => LB[l], TRUE, sigma, seed + 1)];
+// 短線：以像素為中心，方向 = 梯度方向，長度 = 正規化後的長度
+const ticks = (id, n, color) => { const d = n.map(([a, b], i) => { if (Math.hypot(a, b) < .05) return ''; const x = i % N + .5, y = (i / N | 0) + .5; return `M${(x - a * .42).toFixed(2)} ${(y - b * .42).toFixed(2)}L${(x + a * .42).toFixed(2)} ${(y + b * .42).toFixed(2)}`; }).join(''); $(id).innerHTML = `<path d="${d}" stroke="#000" stroke-width=".3" stroke-linecap="round" opacity=".6"/><path d="${d}" stroke="${color}" stroke-width=".17" stroke-linecap="round"/>`; };
+const [A, B] = make(0, 1), na = normalizedGradient(A, EPS), nb = normalizedGradient(B, EPS);
+const score = mapShifts((x, y) => ngfScore(na, nb, x, y)), top = Math.max(...score);
+drawGray('imgA', A); drawGray('imgB', B); ticks('tickA', na, '#ffd84d'); ticks('tickB', nb, '#ffd84d');
+let go = null;
+const moveMap = scoreMap('map', 'read', score, v => onBand(v / top), v => '分數 ' + v.toFixed(3), (x, y) => go(x, y));
+const render = () => { const v = []; eachPair(st.dx, st.dy, (i, j) => v.push((na[i][0] * nb[j][0] + na[i][1] * nb[j][1]) ** 2)); drawCells($('agree'), v, T, onBand); moveMap(); };
+go = wire(argmax(score), render); go(st.dx, st.dy);
+
+// 兩個方向的夾角
+const drawDial = () => {
+    const t = +$('ang').value, r = t * Math.PI / 180, L = 120, ox = 150, oy = 165, p = a => [ox + L * Math.cos(a), oy - L * Math.sin(a)], [bx, by] = p(r), [cx, cy] = [ox + 42 * Math.cos(r), oy - 42 * Math.sin(r)];
+    const head = (a, c) => { const [x, y] = p(a), q = d => `${(x - 15 * Math.cos(a + d)).toFixed(1)},${(y + 15 * Math.sin(a + d)).toFixed(1)}`; return `<polygon points="${x.toFixed(1)},${y.toFixed(1)} ${q(.42)} ${q(-.42)}" style="fill:${c}"/>`; };
+    $('dial').innerHTML = `<path d="M${ox - L - 20} ${oy}H${ox + L + 20}" style="stroke:var(--line)" stroke-width="1.5"/><path d="M${ox + 42} ${oy}A42 42 0 0 0 ${cx.toFixed(1)} ${cy.toFixed(1)}" fill="none" style="stroke:var(--soft)" stroke-width="2"/><path d="M${ox} ${oy}H${ox + L - 8}" style="stroke:var(--mark)" stroke-width="5"/>${head(0, 'var(--mark)')}<path d="M${ox} ${oy}L${(ox + (L - 8) * Math.cos(r)).toFixed(1)} ${(oy - (L - 8) * Math.sin(r)).toFixed(1)}" style="stroke:var(--neg)" stroke-width="5"/>${head(r, 'var(--neg)')}<text x="${ox + L - 4}" y="${oy + 24}" font-size="15" text-anchor="middle" fill="currentColor">A 的方向</text><text x="${Math.max(40, Math.min(260, bx)).toFixed(1)}" y="${(t > 150 ? by - 16 : by - 12).toFixed(1)}" font-size="15" text-anchor="middle" fill="currentColor">B 的方向</text>`;
+    $('angv').textContent = t + '°'; $('angs').textContent = `cos²(${t}°) = ${(Math.cos(r) ** 2).toFixed(2)}`;
+};
+$('ang').oninput = drawDial; drawDial();
+
+// ε 對不同強度梯度的影響：灰階差 d 的邊緣，中央差分後的梯度 = d / 510
+const drawEps = () => { const e = 10 ** +$('eps').value; $('epsv').textContent = +e.toPrecision(2); $('lens').innerHTML = [['強邊緣，灰階差 100', 100], ['弱邊緣，灰階差 15', 15], ['雜訊，灰階差 3', 3]].map(([n, d]) => { const g = d / 510, v = g / Math.hypot(g, e); return `<div><span>${n}</span><i style="--v:${(v * 100).toFixed(1)}%"></i><b class="num">${v.toFixed(2)}</b></div>`; }).join(''); };
+$('eps').oninput = drawEps; drawEps();
+
+// 雜訊
+const drawNoise = () => {
+    const s = +$('sig').value, [a, b] = make(s, 3), fa = normalizedGradient(a, EPS), fb = normalizedGradient(b, EPS), m = mapShifts((x, y) => ngfScore(fa, fb, x, y)), i = argmax(m), x = i % S - M, y = (i / S | 0) - M, mid = [...m].sort((p, q) => p - q)[40];
+    drawGray('nA', a); drawGray('nB', b); ticks('nTA', fa, '#ffd84d'); ticks('nTB', fb, '#ffd84d'); drawCells($('nMap'), m, S, onPage);
+    $('nMap').insertAdjacentHTML('beforeend', `<rect x="${x}" y="${y}" width="1" height="1" transform="translate(${M} ${M})" fill="none" style="stroke:var(--neg)" stroke-width=".16"/>`);
+    $('sigv').textContent = s; $('nSay').innerHTML = `最高分 <b>${m[i].toFixed(2)}</b>（橘框），中位數 <b>${mid.toFixed(2)}</b>。找到的位移是 dx ${signed(x)}、dy ${signed(y)}，<b>${x === TRUE[0] && y === TRUE[1] ? '正確' : '錯誤'}</b>（答案是 dx ${signed(TRUE[0])}、dy ${signed(TRUE[1])}）。`;
+};
+$('sig').oninput = drawNoise; drawNoise();
+
+// 三組 cross-correlation，正值與負值用兩種顏色
+const fA = features(na), fB = features(nb), both = v => v < 0 ? mix(-v, 'var(--neg)', 'var(--cell)') : onPage(v);
+const crop = p => p.map((v, i) => { const x = i % N, y = i / N | 0; return x >= M && x < M + T && y >= M && y < M + T ? v : 0; });
+const parts = range(3).map(k => mapShifts((x, y) => correlate(fA[k], fB[k], x, y)));
+$('tri').innerHTML = `<div class="head"><span class="name"></span><span>A</span><span></span><span>B</span><span></span><span>所有位移</span></div>` + ['左右方向<br>nx²', '斜向<br>√2·nx·ny', '上下方向<br>ny²'].map((n, k) => `<div><span class="name">${n}</span><svg class="sq" id="pa${k}" role="img" aria-label="A 的第 ${k + 1} 張圖"></svg><span class="op">⋆</span><svg class="sq" id="pb${k}" role="img" aria-label="B 的第 ${k + 1} 張圖"></svg><span class="op">=</span><svg class="sq" id="pc${k}" role="img" aria-label="第 ${k + 1} 組在所有位移的結果"></svg></div>`).join('') + '<div class="sum"><span class="name">三組相加，就是最上方那張分數圖</span><svg class="sq" id="psum" role="img" aria-label="三組相加後的分數圖"></svg></div>';
+range(3).forEach(k => { drawCells($('pa' + k), crop(fA[k]), N, both); drawCells($('pb' + k), fB[k], N, both); drawCells($('pc' + k), parts[k], S, v => both(v / top)); });
+drawCells($('psum'), range(S * S).map(i => parts[0][i] + parts[1][i] + parts[2][i]), S, v => both(v / top));
+drawFit([['同對比、反相或灰階重新對應，低雜訊', 100, 100], ['同對比，亮度不均', 89.5, 99], ['同對比，高雜訊', .5, 85], ['同對比，高雜訊，先平滑', 99.5, 100], ['跨模態，乾淨', 100, 100], ['跨模態，亮度不均', 100, 100], ['跨模態，有雜訊', .5, 72.5], ['跨模態，有雜訊，先平滑', 95, 95]]);
+}
+</script>
+</body>
+</html>

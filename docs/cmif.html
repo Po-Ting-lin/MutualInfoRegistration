@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>CMIF 圖解</title>
+<meta name="claude:search" content="互動式圖解，說明 CMIF 如何用 FFT 一次算出所有位移的 mutual information。拖曳影像 B 上的黃框，可以看到 joint histogram、entropy 和分數圖即時變化。藍色標題區配上合成影像與格子圖，也列出實測的適用情況。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#171717,#f1f1f1);--soft:light-dark(#565656,#b9b9b9);--line:light-dark(#d9d9d9,#3a3a3a);--cell:light-dark(#ececec,#2a2a2a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Figtree,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+h1,h2,h3,p,figure,ol,ul{margin:0}
+h1{font-size:clamp(32px,4.4vw,50px);line-height:1.15;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.25;font-weight:800;text-wrap:balance}
+h3{font-size:17px;line-height:1.4;font-weight:700}
+p{max-width:44em;text-wrap:pretty}
+a{color:inherit;text-underline-offset:3px}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto;display:grid;gap:clamp(18px,2.2vw,28px)}
+.in>*{grid-column:1/-1}
+.hero{background:var(--field);color:#fff}
+.alt{background:light-dark(#f4f4f4,#1c1c1c)}
+.lead{font-size:18px}
+.row{display:grid;gap:clamp(14px,2vw,28px);grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
+.three{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stackp{display:grid;gap:12px;align-content:start}
+figure{display:grid;gap:8px;align-content:start}
+figcaption{font-size:15px;line-height:1.5}
+.soft{color:var(--soft);font-size:15px}
+.hero .soft{color:#fff}
+.pic{position:relative;aspect-ratio:1;background:var(--cell);touch-action:none}
+.pic canvas,.pic svg{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
+.box{position:absolute;outline:3px solid var(--hot);box-shadow:0 0 0 5px #0009;cursor:grab;touch-action:none}
+.box.fixed{cursor:default}
+svg.sq{width:100%;aspect-ratio:1;display:block}
+svg text{font-family:inherit;font-weight:600}
+.map rect{cursor:pointer}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}
+.ctl label{display:flex;gap:12px;align-items:center;min-height:44px;font-variant-numeric:tabular-nums}
+.ctl b{min-width:2.2em}
+input[type=range]{width:180px;height:44px;accent-color:var(--knob,var(--mark));margin:0}
+.hero input[type=range]{--knob:var(--hot)}
+button{font:inherit;font-weight:700;min-height:44px;padding:6px 18px;border:0;border-radius:6px;background:var(--mark);color:var(--bg);cursor:pointer}
+.hero button{background:var(--hot);color:#111}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}.hero :focus-visible{outline-color:#fff}
+.num{font-variant-numeric:tabular-nums}
+.swatch{display:inline-block;width:22px;height:22px;border:1px solid #8888;vertical-align:-5px}
+.fit{display:grid;gap:14px}
+.fit div{display:grid;grid-template-columns:minmax(0,21em) minmax(0,1fr) 4.2em;gap:4px 18px;align-items:center}
+.fit i{position:relative;height:14px;background:var(--cell);display:block}
+.fit i::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);background:var(--mark);border-radius:0 4px 4px 0}
+.fit i::after{content:"";position:absolute;top:-5px;bottom:-5px;left:calc(var(--b) - 1.5px);width:3px;background:var(--ink)}
+.fit b{text-align:right;font-variant-numeric:tabular-nums}
+.steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:18px 34px}
+.steps li{position:relative;border-top:3px solid var(--mark);padding-top:10px;font-size:15px;line-height:1.6}
+.steps b{display:block;font-size:17px}
+.steps li+li::before{content:"";position:absolute;left:-23px;top:-8px;border-left:11px solid var(--mark);border-block:6.5px solid transparent}
+.foot{border-top:1px solid var(--line);font-size:15px;color:var(--soft)}
+@media(max-width:940px){.row{grid-template-columns:repeat(2,minmax(0,1fr))}.keep3{grid-template-columns:repeat(3,minmax(0,1fr))}.wide1{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.fit div{grid-template-columns:minmax(0,1fr) 4.2em}.fit span{grid-column:1/-1}.three:not(.keep3){grid-template-columns:minmax(0,1fr)}.ctl label{width:100%}input[type=range]{flex:1;width:auto}.keep3{gap:10px}}
+
+@media(max-width:1210px){.steps li+li::before{display:none}}
+:root{--field:#1d3fbb;--deep:#10246d;--hot:#ffd84d;--mark:light-dark(#1d3fbb,#93a9ff)}
+.ent{position:relative;display:grid;gap:4px;font-size:15px}
+.ent div{position:relative;height:34px}
+.ent i{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 10px;font-style:normal;white-space:nowrap;background:#fff;color:#10246d;font-weight:700;border-radius:4px;transition:left .2s,width .2s}
+.ent .mi{background:var(--hot);color:#111}
+.ent .out{position:absolute;top:4px;font-weight:700;white-space:nowrap}
+.pick{display:inline-flex;gap:6px}.pick label{gap:0}.pick input{position:absolute;opacity:0}
+.pick span{display:block;width:44px;height:44px;border:1px solid #888;cursor:pointer}.pick input:checked+span{outline:4px solid var(--mark);outline-offset:2px}.pick input:focus-visible+span{box-shadow:0 0 0 9px var(--soft)}
+.ctl .pick label{width:auto}.pick{margin-right:14px}
+.eq{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:clamp(8px,2vw,26px);max-width:960px}
+.op{align-self:center;font-size:clamp(22px,4vw,44px);font-weight:800;padding-bottom:50px}
+.grid{display:grid;gap:1px;aspect-ratio:1;max-width:250px}.grid i{background:var(--mark)}
+@media(prefers-reduced-motion:reduce){.ent i{transition:none}}
+
+@media(max-width:560px){.op{align-self:start;padding:7vw 0 0}}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="in">
+<h1>CMIF：一次算完每個位移的 MI</h1>
+<p class="lead">對齊時，A 的同一種灰階總是碰到 B 的同一種灰階，配對次數就集中在少數幾格。拖曳 B 上的黃框，或拉動滑桿試試看。</p>
+<div class="row">
+<figure><div class="pic"><canvas id="imgA" role="img" aria-label="影像 A 與固定的 template"></canvas><div id="tpl" class="box fixed"></div></div><figcaption><b>影像 A</b><br>黃框是 template，固定不動</figcaption></figure>
+<figure><div class="pic"><canvas id="imgB" role="img" aria-label="影像 B 與可移動的搜尋窗"></canvas><div id="win" class="box"></div></div><figcaption><b>影像 B</b><br>同樣的構造，但灰階完全不同</figcaption></figure>
+<figure><svg id="hist" class="sq" role="img" aria-label="joint histogram：A 與 B 各四個 bin 的配對次數"></svg><figcaption><b>Joint histogram</b><br>左邊是 A 的灰階，上面是 B 的灰階，格子裡是配對次數</figcaption></figure>
+<figure><svg id="map" class="sq map" role="img" aria-label="81 個位移各自的 MI"></svg><figcaption><b>每個位移的 MI</b>，越白越高<br><span id="read" class="num"></span></figcaption></figure>
+</div>
+<div class="ctl"><label for="dx">左右 dx <input type="range" id="dx" min="-4" max="4" step="1" value="-3"><b id="dxv" class="num">−3</b></label><label for="dy">上下 dy <input type="range" id="dy" min="-4" max="4" step="1" value="3"><b id="dyv" class="num">+3</b></label><button type="button" id="best">移到最佳位移</button></div>
+<div class="ent" id="ent"></div>
+<p>兩條長度是 A 和 B 各自的 entropy，也就是各自的不確定性。<b>重疊的部分就是 MI = H(A) + H(B) − H(A, B)</b>：知道 A 之後，B 的不確定性少了多少。</p>
+</div></header>
+
+<section class="band"><div class="in">
+<h2>固定一格，一次求出所有位移</h2>
+<p>一般做法是每移動一步，就重新數一次整張 histogram。CMIF 反過來：每次只看 histogram 的一格，把兩張影像拆成「是這種灰階／不是」的 mask。兩張 mask 的 cross-correlation，就是這一格在<b>每個位移</b>的次數，而 cross-correlation 可以用 FFT 一次算完。</p>
+<p>預設選的這一對都是外圈，所以對齊的位移次數最多。換成其他組合，高峰的位置就會改變，因此要 K² 種組合全部算完才能得到 MI。</p>
+<div class="ctl"><span>A 的灰階</span><span class="pick" id="pickA"></span><span>B 的灰階</span><span class="pick" id="pickB"></span></div>
+<div class="eq">
+<figure><div class="pic"><svg id="maskA" role="img" aria-label="A 中屬於所選灰階的像素"></svg></div><figcaption>A 的 mask</figcaption></figure><span class="op" aria-label="cross-correlation">⋆</span>
+<figure><div class="pic"><svg id="maskB" role="img" aria-label="B 中屬於所選灰階的像素"></svg></div><figcaption>B 的 mask</figcaption></figure><span class="op">=</span>
+<figure><svg id="cnt" class="sq map" role="img" aria-label="所選的一對灰階在每個位移的配對次數"></svg><figcaption>這對灰階的次數，顏色越濃越多<br><span id="cntRead" class="num"></span></figcaption></figure>
+</div>
+<p class="soft" id="link"></p>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>bins 加倍，反轉換變四倍</h2>
+<div class="row three keep3">
+<figure><div class="grid" id="g4"></div><figcaption><b>4 bins（上面的示範）</b><br>8 次 FFT、16 次 inverse FFT</figcaption></figure>
+<figure><div class="grid" id="g16"></div><figcaption><b>16 bins（目前的預設）</b><br>32 次 FFT、256 次 inverse FFT<br>1024² 影像約 12 ms</figcaption></figure>
+<figure><div class="grid" id="g32"></div><figcaption><b>32 bins</b><br>64 次 FFT、1024 次 inverse FFT<br>1024² 影像約 44 ms</figcaption></figure>
+</div>
+<p>每個小方塊是 histogram 的一格，需要一次 inverse FFT。所以要先把 256 階灰階用 k-means 併成少數幾個 bins。好處是時間和搜尋範圍無關：找 ±7 和找 ±25 一樣快。</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>整個流程</h2>
+<ol class="steps"><li><b>量化</b>k-means 把 A、B 各分成 K 個 bins</li><li><b>拆成 mask</b>每個 bin 一張，共 2K 張</li><li><b>FFT</b>2K 張 mask 轉到頻率域</li><li><b>相乘再轉回</b>K² 種組合，得到所有位移的 histogram</li><li><b>算 MI</b>每個位移一個分數，取最大的</li></ol>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>最適合：有雜訊，而且兩張圖的灰階關係不明</h2>
+<p>實測找到完全正確位移的比例。細直線標出 MI、CMIF、CR、NGF 四種方法中最好的成績。</p>
+<div class="fit" id="fit"></div>
+<div class="row two wide1"><div class="stackp"><h3>適合</h3><p>跨模態又有雜訊的影像。它對灰階關係的假設最少，bins 少也讓統計比較不受雜訊影響。</p></div><div class="stackp"><h3>不適合</h3><p>很在意速度時：1024²、搜尋 ±12 需要 11.7 ms，CR 是 0.92 ms，NGF 是 0.45 ms。跨模態又亮度不均時也建議改用 NGF。</p></div></div>
+</div></section>
+<footer class="band foot"><div class="in"><p>上方互動圖是 28×28 的合成影像，用 4 個 bins，數字由頁面直接加總算出，和 FFT 的結果相同。實測為 256² 影像、搜尋 ±12、每列 200 次、CMIF 16 bins；速度在 RTX 3080 上量測，跨模態影像只有一對 T1/PD 腦部 MRI。</p><p>方法出自 Öfverstedt、Lindblad、Sladoje：<a href="https://arxiv.org/abs/2106.14699">Fast computation of mutual information in the frequency domain with applications to global multimodal image alignment</a>。</p></div></footer>
+<script>
+{
+// 示範影像：N×N 的合成影像。A 取中間 T×T 當 template，在 B 上搜尋 S×S 個位移。
+const N = 28, M = 4, T = 20, S = 9, TRUE = [2, -1];
+const range = n => [...Array(n).keys()];
+const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const gauss = r => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+const inside = (x, y, cx, cy, a, b) => ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2 < 1;
+// 0 背景、1 外圈、2 主體、3 內部構造
+const label = (x, y) => inside(x, y, 11.5, 15.5, 2.7, 3.7) || (x >= 16 && x <= 18 && y >= 9 && y <= 12) ? 3 : inside(x, y, 14, 14, 7.4, 7.6) ? 2 : inside(x, y, 14, 14, 9.2, 9.4) ? 1 : 0;
+const makeImage = (level, [sx, sy], sigma, seed) => { const r = rng(seed); return range(N * N).map(i => { const x = i % N - sx, y = (i / N | 0) - sy; return Math.max(0, Math.min(255, Math.round(level(label(x, y), x) + sigma * gauss(r)))); }); };
+const mapShifts = f => range(S * S).map(i => f(i % S - M, (i / S | 0) - M));
+const argmax = v => v.indexOf(Math.max(...v));
+// 走訪目前位移下的所有像素配對
+const eachPair = (dx, dy, f) => { for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) f((y + M) * N + x + M, (y + M + dy) * N + x + M + dx, y * T + x); };
+// 一維 k-means：回傳每個灰階所屬的 bin 與各 bin 的中心
+const kmeans = (img, K) => { const lo = Math.min(...img), hi = Math.max(...img); let c = range(K).map(k => lo + (hi - lo) * (k + .5) / K); const near = v => c.reduce((b, q, k) => Math.abs(v - q) < Math.abs(v - c[b]) ? k : b, 0); for (let it = 0; it < 20; it++) { const s = c.map(() => 0), n = c.map(() => 0); for (const v of img) { const k = near(v); s[k] += v; n[k]++; } c = c.map((q, k) => n[k] ? s[k] / n[k] : q); } return { bin: img.map(near), center: c }; };
+const $ = id => document.getElementById(id);
+const st = { dx: -3, dy: 3 };
+const gray = v => `rgb(${v},${v},${v})`;
+const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+// 以真實灰階畫出影像
+const drawGray = (id, img) => { const c = $(id), g = c.getContext('2d'); c.width = c.height = N; const d = g.createImageData(N, N); img.forEach((v, i) => d.data.set([v, v, v, 255], 4 * i)); g.putImageData(d, 0, 0); };
+// 用 CSS 顏色把數值畫成格子圖；color(v) 回傳 CSS 顏色
+const drawCells = (svg, vals, w, color, extra = () => '') => { svg.setAttribute('viewBox', `0 0 ${w} ${vals.length / w}`); svg.innerHTML = vals.map((v, i) => `<rect x="${i % w + .03}" y="${(i / w | 0) + .03}" width=".94" height=".94" style="fill:${color(v)}" ${extra(v, i)}/>`).join(''); };
+const mix = (p, hi, lo) => `color-mix(in oklab, ${hi} ${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%, ${lo})`;
+const onBand = p => mix(p, '#fff', 'var(--deep)');
+const onPage = p => mix(p, 'var(--mark)', 'var(--cell)');
+// 位移的分數圖：滑過顯示數值，點一下就移到該位移
+const scoreMap = (svgId, readId, vals, color, fmt, onPick) => {
+    const svg = $(svgId), read = $(readId);
+    const say = i => { read.textContent = `dx ${signed(i % S - M)}，dy ${signed((i / S | 0) - M)}：${fmt(vals[i])}`; };
+    const here = () => (st.dy + M) * S + st.dx + M;
+    drawCells(svg, vals, S, color, (v, i) => `data-i="${i}"`);
+    svg.insertAdjacentHTML('beforeend', '<rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:#000;stroke-width:.26"/><rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:var(--hot);stroke-width:.15"/>');
+    svg.onpointermove = e => { if (e.target.dataset.i) say(+e.target.dataset.i); };
+    svg.onpointerleave = () => say(here());
+    if (onPick) svg.onclick = e => { if (e.target.dataset.i) { const i = +e.target.dataset.i; onPick(i % S - M, (i / S | 0) - M); } };
+    return () => { svg.querySelectorAll('.cur').forEach(r => { r.setAttribute('x', st.dx + M); r.setAttribute('y', st.dy + M); }); say(here()); };
+};
+const place = (el, dx, dy) => { el.style.cssText = `left:${(M + dx) / N * 100}%;top:${(M + dy) / N * 100}%;width:${T / N * 100}%;height:${T / N * 100}%`; };
+// 滑桿、按鈕、拖曳黃框都會改變同一組位移
+const wire = (best, render) => {
+    const go = (dx, dy) => { const c = v => Math.max(-M, Math.min(M, v)); st.dx = c(dx); st.dy = c(dy); $('dx').value = st.dx; $('dy').value = st.dy; $('dxv').textContent = signed(st.dx); $('dyv').textContent = signed(st.dy); place($('win'), st.dx, st.dy); render(); };
+    $('dx').oninput = $('dy').oninput = () => go(+$('dx').value, +$('dy').value);
+    $('best').onclick = () => go(best % S - M, (best / S | 0) - M);
+    let from = null;
+    $('win').onpointerdown = e => { from = [e.clientX, e.clientY, st.dx, st.dy]; $('win').setPointerCapture(e.pointerId); e.preventDefault(); };
+    $('win').onpointermove = e => { if (!from) return; const u = $('win').parentNode.clientWidth / N; go(from[2] + Math.round((e.clientX - from[0]) / u), from[3] + Math.round((e.clientY - from[1]) / u)); };
+    $('win').onpointerup = $('win').onpointercancel = () => { from = null; };
+    place($('tpl'), 0, 0);
+    return go;
+};
+const drawFit = rows => { $('fit').innerHTML = rows.map(([name, v, best]) => `<div><span>${name}</span><i style="--v:${v}%;--b:${best}%"></i><b>${v}%</b></div>`).join(''); };
+const K = 4, P = T * T;
+const A = makeImage(l => [25, 215, 130, 70][l], [0, 0], 4, 1), B = makeImage(l => [35, 90, 225, 160][l], TRUE, 4, 2);
+const qa = kmeans(A, K), qb = kmeans(B, K);
+const entropy = v => v.reduce((s, c) => c ? s - c / P * Math.log2(c / P) : s, 0);
+// joint histogram 與 MI（bits）
+const measure = (dx, dy) => { const h = Array(K * K).fill(0); eachPair(dx, dy, (i, j) => h[qa.bin[i] * K + qb.bin[j]]++); const ha = entropy(range(K).map(r => range(K).reduce((s, c) => s + h[r * K + c], 0))), hb = entropy(range(K).map(c => range(K).reduce((s, r) => s + h[r * K + c], 0))), hab = entropy(h); return { h, ha, hb, hab, mi: ha + hb - hab }; };
+const all = mapShifts(measure), mis = all.map(m => m.mi), top = Math.max(...mis);
+const bits = v => v.toFixed(2) + ' bits';
+drawGray('imgA', A); drawGray('imgB', B);
+let go = null, pa = 3, pb = 1, moveCnt = () => {};
+const moveMap = scoreMap('map', 'read', mis, v => onBand(v / top), bits, (x, y) => go(x, y));
+const drawHist = h => {
+    const c = 21, o = 15; $('hist').setAttribute('viewBox', '0 0 100 100');
+    $('hist').innerHTML = range(K).map(k => `<rect x="${o + k * c + .4}" y="4" width="${c - .8}" height="9" fill="${gray(Math.round(qb.center[k]))}"/><rect x="4" y="${o + k * c + .4}" width="9" height="${c - .8}" fill="${gray(Math.round(qa.center[k]))}"/>`).join('') + h.map((n, i) => { const x = o + (i % K) * c, y = o + (i / K | 0) * c, p = n / 140; return `<rect x="${x + .4}" y="${y + .4}" width="${c - .8}" height="${c - .8}" style="fill:${onBand(p)}"/><text x="${x + c / 2}" y="${y + c / 2 + 3}" font-size="8.5" text-anchor="middle" fill="${p > .42 ? '#111' : '#fff'}">${n}</text>`; }).join('');
+};
+const drawEntropy = m => {
+    const u = 100 / 3.9, left = m.hab - m.hb, w = v => (v * u).toFixed(2) + '%';
+    const mi = m.mi > .75 ? `<i class="mi" style="left:${w(left)};width:${w(m.mi)}">MI ${bits(m.mi)}</i>` : `<i class="mi" style="left:${w(left)};width:${w(m.mi)};padding:0"></i><span class="out" style="left:calc(${w(m.ha)} + 8px)">MI ${bits(m.mi)}</span>`;
+    $('ent').innerHTML = `<div><i style="left:0;width:${w(m.ha)}">H(A) ${m.ha.toFixed(2)}</i></div><div><i style="left:${w(left)};width:${w(m.hb)}">H(B) ${m.hb.toFixed(2)}</i></div><div>${mi}</div>`;
+};
+const render = () => {
+    const m = all[(st.dy + M) * S + st.dx + M]; drawHist(m.h); drawEntropy(m); moveMap(); moveCnt();
+    $('link').textContent = `目前的位移是 dx ${signed(st.dx)}、dy ${signed(st.dy)}。右圖黃框那一格是 ${m.h[pa * K + pb]}，和最上方 joint histogram 第 ${pa + 1} 列、第 ${pb + 1} 欄的數字相同。`;
+};
+const drawPair = () => {
+    drawCells($('maskA'), qa.bin.map((b, i) => { const x = i % N, y = i / N | 0; return b === pa && x >= M && x < M + T && y >= M && y < M + T ? 1 : 0; }), N, onPage); drawCells($('maskB'), qb.bin.map(b => b === pb ? 1 : 0), N, onPage);
+    const v = all.map(m => m.h[pa * K + pb]), hi = Math.max(1, ...v); moveCnt = scoreMap('cnt', 'cntRead', v, n => onPage(n / hi), n => n + ' 次', (x, y) => go(x, y)); render();
+};
+const picks = (id, q, now, set) => { $(id).innerHTML = q.center.map((c, k) => `<label><input type="radio" name="${id}" id="${id}${k}" aria-label="灰階 ${Math.round(c)}" ${k === now ? 'checked' : ''}><span style="background:${gray(Math.round(c))}"></span></label>`).join(''); q.center.forEach((_, k) => { $(id + k).onchange = () => { set(k); drawPair(); }; }); };
+picks('pickA', qa, pa, k => { pa = k; }); picks('pickB', qb, pb, k => { pb = k; });
+go = wire(argmax(mis), render); go(st.dx, st.dy); drawPair();
+for (const n of [4, 16, 32]) { $('g' + n).style.gridTemplateColumns = `repeat(${n},1fr)`; $('g' + n).innerHTML = '<i></i>'.repeat(n * n); }
+drawFit([['同對比、反相或灰階重新對應，低雜訊', 100, 100], ['同對比，亮度不均', 99, 99], ['同對比，高雜訊', 85, 85], ['跨模態，乾淨', 98.5, 100], ['跨模態，亮度不均', 47.5, 100], ['跨模態，有雜訊', 72.5, 72.5], ['跨模態，有雜訊，先平滑', 82, 95]]);
+}
+</script>
+</body>
+</html>
