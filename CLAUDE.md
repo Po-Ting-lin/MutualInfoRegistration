@@ -81,7 +81,8 @@ The program registers two grayscale images by exhaustively searching over a `sea
 
 ### Method 6 — CR (`CorrelationRatioRegistration`)
 - Score = `Var(E[B | bin of A]) / Var(B)` in [0, 1] (Roche et al. 1998); same as `1 − D(p, w)` of Matching by Tone Mapping (Hel-Or et al. 2014, Algorithm 1)
-- Only the template is quantized (`quantizeKMeans` of Method 5, default 32 bins). Quantizing B instead fails when B is a non-monotonic function of A
+- Only the template is quantized (k-means, default 32 bins). Quantizing B instead fails when B is a non-monotonic function of A
+- `crQuantizeTemplateKernel` runs the k-means on the GPU and gives the same result as `quantizeKMeans` of Method 5, which the CPU reference uses; change both together. The only device to host copy and stream synchronization in `compute` is the score map at the end
 - Needs the sum of B per template bin and shift; bin counts do not depend on the shift because the template never leaves B. `CorrelationRatioBackend::Auto` picks the backend from constants measured on an RTX 3080 (`CR_SPATIAL_*`); both give the same score
 - Spatial backend (`crBinSumsKernel`): block = 64×32 template tile × a group of shifts; one thread owns 3 neighbouring dx and its accumulators in shared memory, so no atomics in the pixel loop. The 3 sums are 21-bit lanes of one 64-bit integer; a tile must stay below 2²¹ / 255 = 8224 pixels. Exact, 4 MB at 1024², time grows with `searchDim²`; not available above roughly 150 bins (shared memory)
 - FFT backend: `numBins + 1` R2C, then the inverse split into C2C columns and C2R of only the first `searchDim` rows; `d_crossSpectra` reuses the memory of `d_planes`. The mean of B is removed first for single precision accuracy. Windows with almost no variance (`CR_FLAT_WINDOW`) score 0

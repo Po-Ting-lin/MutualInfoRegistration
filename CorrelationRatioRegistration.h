@@ -25,6 +25,7 @@ public:
 
     // Compute CR for all shifts in searchDim x searchDim
     // margin: top-left margin of the template in A
+    // Everything runs on the GPU; the only device to host copy is the score map at the end
     void compute(const uchar* h_imgA, const uchar* h_imgB, int margin, cudaStream_t stream = 0);
 
     // Var(E[B | bin of A]) / Var(B) in [0, 1]; 0 when the window of B is flat. Not symmetric in A and B.
@@ -45,7 +46,8 @@ private:
     uchar* d_imgA = nullptr;
     uchar* d_imgB = nullptr;
     unsigned int* d_histograms = nullptr;          // Size: 2 * 256 (template, search image)
-    unsigned int* h_histograms = nullptr;          // pinned host copy
+    GrayQuantizer* d_quantizer = nullptr;          // Size: 1, quantization of the template
+    double* d_statsB = nullptr;                    // Size: 2, mean of B and smallest deviation of a window that is not flat
     unsigned long long* d_regionSums = nullptr;    // Size: 2 * (2*searchDim-1)^2, sums of B and B^2 per region
     unsigned long long* d_regionRowSums = nullptr; // Size: 2 * (2*searchDim-1) * searchDim
     double* d_windowDeviations = nullptr;          // Size: searchDim*searchDim, sum of squared deviations of B
@@ -79,9 +81,11 @@ private:
 
     bool configureSpatial();
     void computeGrayHistograms(int margin, cudaStream_t stream);
+    void launchQuantizeTemplate(cudaStream_t stream);
+    void launchImageStatistics(cudaStream_t stream);
     void launchWindowDeviations(cudaStream_t stream);
-    void computeBinSumsSpatial(const GrayQuantizer& quantizer, int margin, cudaStream_t stream);
-    void computeBinSumsFFT(const GrayQuantizer& quantizer, int margin, float meanB, cudaStream_t stream);
-    void launchCorrelationRatio(const GrayQuantizer& quantizer, double minDeviation, cudaStream_t stream);
+    void computeBinSumsSpatial(int margin, cudaStream_t stream);
+    void computeBinSumsFFT(int margin, cudaStream_t stream);
+    void launchCorrelationRatio(cudaStream_t stream);
     void findArgmax(cudaStream_t stream);
 };

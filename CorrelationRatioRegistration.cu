@@ -27,6 +27,106 @@
 #define CR_FLAT_WINDOW 1e-5
 
 // ---------------------------------------------------------------------------
+// Kernel 1: crQuantizeTemplateKernel
+// Lloyd's k-means on the histogram of the template, same result as CrossMutualInformationFFTRegistration::quantizeKMeans.
+// The centers stay sorted, so every bin is a range of gray levels, and prefix sums give its count and mean in O(1).
+// One thread per bin; the prefix sums need one thread per gray level.
+// block(GRAY_LEVELS)
+// grid(1)
+// ---------------------------------------------------------------------------
+__global__ void crQuantizeTemplateKernel(const unsigned int* __restrict__ d_histogram, GrayQuantizer* __restrict__ d_quantizer, int numBins) {
+    __shared__ unsigned int countsBelow[GRAY_LEVELS + 1];     // pixels below each gray level
+    __shared__ unsigned long long sumsBelow[GRAY_LEVELS + 1]; // sum of their gray levels
+    __shared__ double centers[GRAY_LEVELS];
+    __shared__ int firstLevels[GRAY_LEVELS + 1]; // bin c holds the levels firstLevels[c] to firstLevels[c + 1] - 1
+    __shared__ int minLevel;
+    __shared__ int maxLevel;
+    const int t = threadIdx.x;
+    const bool isBin = t < numBins;
+
+    if (t == 0) {
+        countsBelow[0] = 0;
+        sumsBelow[0] = 0;
+        firstLevels[0] = 0;
+        firstLevels[numBins] = GRAY_LEVELS;
+        minLevel = GRAY_LEVELS - 1;
+        maxLevel = 0;
+    }
+    __syncthreads();
+
+    unsigned int count = d_histogram[t];
+    unsigned long long sum = (unsigned long long)count * t;
+    if (count > 0) {
+        atomicMin(&minLevel, t);
+        atomicMax(&maxLevel, t);
+    }
+    for (int offset = 1; offset < GRAY_LEVELS; offset *= 2) {
+        countsBelow[t + 1] = count;
+        sumsBelow[t + 1] = sum;
+        __syncthreads();
+        if (t >= offset) {
+            count += countsBelow[t + 1 - offset];
+            sum += sumsBelow[t + 1 - offset];
+        }
+        __syncthreads();
+    }
+    countsBelow[t + 1] = count;
+    sumsBelow[t + 1] = sum;
+
+    // Start with evenly spaced centers over the occupied range
+    if (isBin) centers[t] = minLevel + (t + 0.5) * (maxLevel - minLevel) / numBins;
+    __syncthreads();
+
+    const int maxIterations = 100;
+    int end = GRAY_LEVELS;
+    int binCount = 0;
+    for (int iter = 0; iter < maxIterations; ++iter) {
+        // The next bin starts at the first level that is strictly closer to its center
+        bool changed = iter == 0;
+        if (t + 1 < numBins) {
+            int nextStart = (int)floor(0.5 * (centers[t] + centers[t + 1]));
+            if (!(fabs(nextStart - centers[t + 1]) < fabs(nextStart - centers[t]))) ++nextStart;
+            // Equal centers (template with a single gray level): the next bin never gets closer
+            if (!(centers[t] < centers[t + 1])) nextStart = GRAY_LEVELS;
+            changed |= nextStart != end;
+            end = nextStart;
+            firstLevels[t + 1] = nextStart;
+        }
+        const bool anyChanged = __syncthreads_or(changed);
+
+        if (isBin) binCount = countsBelow[end] - countsBelow[firstLevels[t]];
+        if (!anyChanged) break;
+        if (binCount > 0) centers[t] = (double)(sumsBelow[end] - sumsBelow[firstLevels[t]]) / binCount;
+        __syncthreads();
+    }
+
+    d_quantizer->binCounts[t] = binCount;
+    if (!isBin) return;
+    for (int level = firstLevels[t]; level < end; ++level) d_quantizer->lut[level] = (uchar)t;
+}
+
+// ---------------------------------------------------------------------------
+// Kernel 2: crImageStatisticsKernel
+// Mean of B, and the sum of squared deviations below which a window counts as flat, from the histogram of B.
+// block(GRAY_LEVELS)
+// grid(1)
+// ---------------------------------------------------------------------------
+__global__ void crImageStatisticsKernel(const unsigned int* __restrict__ d_histogram, double* __restrict__ d_statsB, double numPixels, double numWindowPixels) {
+    __shared__ unsigned long long sums[2];
+    const unsigned long long level = threadIdx.x;
+    if (level == 0) sums[0] = sums[1] = 0;
+    __syncthreads();
+    atomicAdd(&sums[0], level * d_histogram[level]);
+    atomicAdd(&sums[1], level * level * d_histogram[level]);
+    __syncthreads();
+    if (level != 0) return;
+
+    const double mean = (double)sums[0] / numPixels;
+    d_statsB[0] = mean;
+    d_statsB[1] = CR_FLAT_WINDOW * ((double)sums[1] / numPixels - mean * mean) * numWindowPixels;
+}
+
+// ---------------------------------------------------------------------------
 // Window statistics of B, exact (integers), used by both backends.
 // Along x, pixels fall into 2 * searchDim - 1 regions: the first searchDim - 1 columns, the columns that every window
 // contains (one region), and the last searchDim - 1 columns. The same holds along y.
@@ -41,7 +141,7 @@ __device__ __forceinline__ int regionIndex(int x, int searchDim, int cropLength)
 }
 
 // ---------------------------------------------------------------------------
-// Kernel 1: crRegionSumsKernel
+// Kernel 3: crRegionSumsKernel
 // Sums of B and B^2 per region.
 // block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y)
 // grid(iDivUp(usedW, CR_BLOCK_DIM_X), iDivUp(usedH, CR_BLOCK_DIM_Y)), used = searchDim - 1 + crop
@@ -77,7 +177,7 @@ __global__ void crRegionSumsKernel(const uchar* __restrict__ d_imgB, unsigned lo
 }
 
 // ---------------------------------------------------------------------------
-// Kernel 2: crRegionRowSumsKernel
+// Kernel 4: crRegionRowSumsKernel
 // Adds the regions of a window along x: one thread per region row and dx.
 // block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y)
 // grid(iDivUp(searchDim, CR_BLOCK_DIM_X), iDivUp(regionsH, CR_BLOCK_DIM_Y))
@@ -99,7 +199,7 @@ __global__ void crRegionRowSumsKernel(const unsigned long long* __restrict__ d_r
 }
 
 // ---------------------------------------------------------------------------
-// Kernel 3: crWindowDeviationsKernel
+// Kernel 5: crWindowDeviationsKernel
 // Adds the regions of a window along y, then sum(B^2) - sum(B)^2 / N of each window.
 // block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y)
 // grid(iDivUp(searchDim, CR_BLOCK_DIM_X), iDivUp(searchDim, CR_BLOCK_DIM_Y))
@@ -123,17 +223,17 @@ __global__ void crWindowDeviationsKernel(const unsigned long long* __restrict__ 
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Kernel 4: crTemplateBinsKernel
+// Kernel 6: crTemplateBinsKernel
 // Bin of each template pixel. The padding on the right gets the extra bin numBins, which is never read back.
 // block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y)
 // grid(iDivUp(binsPitch, CR_BLOCK_DIM_X), iDivUp(cropH, CR_BLOCK_DIM_Y))
 // ---------------------------------------------------------------------------
-__global__ void crTemplateBinsKernel(const uchar* __restrict__ d_imgA, uchar* __restrict__ d_bins, GrayQuantizer quantizer, int numBins, int fullW, int margin, int cropW, int cropH, int binsPitch) {
+__global__ void crTemplateBinsKernel(const uchar* __restrict__ d_imgA, uchar* __restrict__ d_bins, const GrayQuantizer* __restrict__ d_quantizer, int numBins, int fullW, int margin, int cropW, int cropH, int binsPitch) {
     const int x = blockIdx.x * blockDim.x + threadIdx.x;
     const int y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= binsPitch || y >= cropH) return;
 
-    d_bins[y * binsPitch + x] = x < cropW ? quantizer.lut[d_imgA[(y + margin) * fullW + x + margin]] : (uchar)numBins;
+    d_bins[y * binsPitch + x] = x < cropW ? d_quantizer->lut[d_imgA[(y + margin) * fullW + x + margin]] : (uchar)numBins;
 }
 
 // Three neighbouring pixels of B (the low bytes) as three 21-bit lanes of one 64-bit integer.
@@ -145,7 +245,7 @@ __device__ __forceinline__ unsigned long long packLanes(unsigned int bytes) {
 }
 
 // ---------------------------------------------------------------------------
-// Kernel 5: crBinSumsKernel
+// Kernel 7: crBinSumsKernel
 // Sum of B over the pixels of each template bin, exact. One thread computes CR_LANES neighbouring dx of one dy for one
 // template tile. It owns its row of accumulators, so the pixel loop needs no atomics.
 // shared: (numBins + 1) * threads accumulators, then the tile of B
@@ -218,29 +318,29 @@ __global__ void crBinSumsKernel(const uchar* __restrict__ d_bins, const uchar* _
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Kernel 6: crPlanesKernel
+// Kernel 8: crPlanesKernel
 // Planes 0 to numBins - 1: indicator function of each bin inside the template, which is moved to the origin; zero elsewhere.
 // Plane numBins: B - mean(B). A constant offset of B does not change the score, and removing it keeps the single
 // precision FFT error small.
 // block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y)
 // grid(iDivUp(fullW, CR_BLOCK_DIM_X), iDivUp(fullH, CR_BLOCK_DIM_Y))
 // ---------------------------------------------------------------------------
-__global__ void crPlanesKernel(const uchar* __restrict__ d_imgA, const uchar* __restrict__ d_imgB, float* __restrict__ d_planes, GrayQuantizer quantizer, int numBins, int fullW, int fullH, int margin, int cropW, int cropH, float meanB) {
+__global__ void crPlanesKernel(const uchar* __restrict__ d_imgA, const uchar* __restrict__ d_imgB, float* __restrict__ d_planes, const GrayQuantizer* __restrict__ d_quantizer, const double* __restrict__ d_statsB, int numBins, int fullW, int fullH, int margin, int cropW, int cropH) {
     const int x = blockIdx.x * blockDim.x + threadIdx.x;
     const int y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= fullW || y >= fullH) return;
 
     const int i = y * fullW + x;
     const size_t planeSize = (size_t)fullW * fullH;
-    const int bin = (x < cropW && y < cropH) ? quantizer.lut[d_imgA[(y + margin) * fullW + x + margin]] : -1;
+    const int bin = (x < cropW && y < cropH) ? d_quantizer->lut[d_imgA[(y + margin) * fullW + x + margin]] : -1;
     for (int c = 0; c < numBins; ++c) {
         d_planes[c * planeSize + i] = c == bin ? 1.0f : 0.0f;
     }
-    d_planes[numBins * planeSize + i] = d_imgB[i] - meanB;
+    d_planes[numBins * planeSize + i] = d_imgB[i] - (float)d_statsB[0];
 }
 
 // ---------------------------------------------------------------------------
-// Kernel 7: crCrossSpectraKernel
+// Kernel 9: crCrossSpectraKernel
 // conj(FFT(A_c)) * FFT(B). The output stores the rows of all bins next to each other,
 // so that one cuFFT plan transforms all columns and another one only the first searchDim rows.
 // block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y)
@@ -261,14 +361,14 @@ __global__ void crCrossSpectraKernel(const cufftComplex* __restrict__ d_spectra,
 }
 
 // ---------------------------------------------------------------------------
-// Kernel 8: crCorrelationRatioKernel
+// Kernel 10: crCorrelationRatioKernel
 // One thread per shift. The template never leaves the search image, so the bin counts are the same for all shifts.
 // The sum of bin c at shift (x, y) is scale * d_binSums[c * binStride + y * rowStride + x].
 // block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y)
 // grid(iDivUp(searchDim, CR_BLOCK_DIM_X), iDivUp(searchDim, CR_BLOCK_DIM_Y))
 // ---------------------------------------------------------------------------
 template <typename T>
-__global__ void crCorrelationRatioKernel(const T* __restrict__ d_binSums, const double* __restrict__ d_windowDeviations, float* __restrict__ d_scoreMap, GrayQuantizer quantizer, int numBins, int searchDim, size_t binStride, size_t rowStride, double scale, double numPixels, double minDeviation) {
+__global__ void crCorrelationRatioKernel(const T* __restrict__ d_binSums, const double* __restrict__ d_windowDeviations, float* __restrict__ d_scoreMap, const GrayQuantizer* __restrict__ d_quantizer, const double* __restrict__ d_statsB, int numBins, int searchDim, size_t binStride, size_t rowStride, double scale, double numPixels) {
     const int x = blockIdx.x * blockDim.x + threadIdx.x;
     const int y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= searchDim || y >= searchDim) return;
@@ -276,14 +376,15 @@ __global__ void crCorrelationRatioKernel(const T* __restrict__ d_binSums, const 
     double sumB = 0.0;
     double explained = 0.0;
     for (int c = 0; c < numBins; ++c) {
-        if (quantizer.binCounts[c] == 0) continue;
+        const int binCount = d_quantizer->binCounts[c];
+        if (binCount == 0) continue;
         const double binSum = d_binSums[c * binStride + y * rowStride + x] * scale;
         sumB += binSum;
-        explained += binSum * binSum / quantizer.binCounts[c];
+        explained += binSum * binSum / binCount;
     }
 
     const int i = y * searchDim + x;
-    d_scoreMap[i] = d_windowDeviations[i] > minDeviation ? (float)((explained - sumB * sumB / numPixels) / d_windowDeviations[i]) : 0.0f;
+    d_scoreMap[i] = d_windowDeviations[i] > d_statsB[1] ? (float)((explained - sumB * sumB / numPixels) / d_windowDeviations[i]) : 0.0f;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +411,9 @@ CorrelationRatioRegistration::CorrelationRatioRegistration(int sDim, int fW, int
     Check(cudaMalloc(&d_imgA, numPixels * sizeof(uchar)));
     Check(cudaMalloc(&d_imgB, numPixels * sizeof(uchar)));
     Check(cudaMalloc(&d_histograms, 2 * GRAY_LEVELS * sizeof(unsigned int)));
-    Check(cudaMallocHost(&h_histograms, 2 * GRAY_LEVELS * sizeof(unsigned int)));
+    Check(cudaMalloc(&d_quantizer, sizeof(GrayQuantizer)));
+    Check(cudaMalloc(&d_statsB, 2 * sizeof(double)));
+    Check(cudaMemset(d_statsB, 0, 2 * sizeof(double))); // stays zero in the spatial backend, which is exact for flat windows too
     Check(cudaMalloc(&d_regionSums, 2 * numRegions * numRegions * sizeof(unsigned long long)));
     Check(cudaMalloc(&d_regionRowSums, 2 * numRegions * searchDim * sizeof(unsigned long long)));
     Check(cudaMalloc(&d_windowDeviations, numShifts * sizeof(double)));
@@ -355,7 +458,8 @@ CorrelationRatioRegistration::~CorrelationRatioRegistration() {
     Check(cudaFree(d_imgA));
     Check(cudaFree(d_imgB));
     Check(cudaFree(d_histograms));
-    Check(cudaFreeHost(h_histograms));
+    Check(cudaFree(d_quantizer));
+    Check(cudaFree(d_statsB));
     Check(cudaFree(d_regionSums));
     Check(cudaFree(d_regionRowSums));
     Check(cudaFree(d_windowDeviations));
@@ -397,7 +501,20 @@ void CorrelationRatioRegistration::computeGrayHistograms(int margin, cudaStream_
     if (backend == CorrelationRatioBackend::FFT) {
         Check(cub::DeviceHistogram::HistogramEven(d_temp_storage, temp_storage_bytes, d_imgB, d_histograms + GRAY_LEVELS, GRAY_LEVELS + 1, 0, GRAY_LEVELS, fullW, fullH, rowBytes, stream));
     }
-    Check(cudaMemcpyAsync(h_histograms, d_histograms, 2 * GRAY_LEVELS * sizeof(unsigned int), cudaMemcpyDeviceToHost, stream));
+}
+
+void CorrelationRatioRegistration::launchQuantizeTemplate(cudaStream_t stream) {
+    dim3 block(GRAY_LEVELS);
+    dim3 grid(1);
+    crQuantizeTemplateKernel<<<grid, block, 0, stream>>>(d_histograms, d_quantizer, numBins);
+    getLastCudaError("crQuantizeTemplateKernel execution failed\n");
+}
+
+void CorrelationRatioRegistration::launchImageStatistics(cudaStream_t stream) {
+    dim3 block(GRAY_LEVELS);
+    dim3 grid(1);
+    crImageStatisticsKernel<<<grid, block, 0, stream>>>(d_histograms + GRAY_LEVELS, d_statsB, (double)fullW * fullH, (double)cropW * cropH);
+    getLastCudaError("crImageStatisticsKernel execution failed\n");
 }
 
 void CorrelationRatioRegistration::launchWindowDeviations(cudaStream_t stream) {
@@ -421,10 +538,10 @@ void CorrelationRatioRegistration::launchWindowDeviations(cudaStream_t stream) {
     getLastCudaError("crWindowDeviationsKernel execution failed\n");
 }
 
-void CorrelationRatioRegistration::computeBinSumsSpatial(const GrayQuantizer& quantizer, int margin, cudaStream_t stream) {
+void CorrelationRatioRegistration::computeBinSumsSpatial(int margin, cudaStream_t stream) {
     dim3 blockBins(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y);
     dim3 gridBins(iDivUp(binsPitch, CR_BLOCK_DIM_X), iDivUp(cropH, CR_BLOCK_DIM_Y));
-    crTemplateBinsKernel<<<gridBins, blockBins, 0, stream>>>(d_imgA, d_bins, quantizer, numBins, fullW, margin, cropW, cropH, binsPitch);
+    crTemplateBinsKernel<<<gridBins, blockBins, 0, stream>>>(d_imgA, d_bins, d_quantizer, numBins, fullW, margin, cropW, cropH, binsPitch);
     getLastCudaError("crTemplateBinsKernel execution failed\n");
 
     Check(cudaMemsetAsync(d_binSums, 0, (size_t)numBins * searchDim * searchDim * sizeof(unsigned int), stream));
@@ -434,10 +551,10 @@ void CorrelationRatioRegistration::computeBinSumsSpatial(const GrayQuantizer& qu
     getLastCudaError("crBinSumsKernel execution failed\n");
 }
 
-void CorrelationRatioRegistration::computeBinSumsFFT(const GrayQuantizer& quantizer, int margin, float meanB, cudaStream_t stream) {
+void CorrelationRatioRegistration::computeBinSumsFFT(int margin, cudaStream_t stream) {
     dim3 block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y);
     dim3 gridPlanes(iDivUp(fullW, CR_BLOCK_DIM_X), iDivUp(fullH, CR_BLOCK_DIM_Y));
-    crPlanesKernel<<<gridPlanes, block, 0, stream>>>(d_imgA, d_imgB, d_planes, quantizer, numBins, fullW, fullH, margin, cropW, cropH, meanB);
+    crPlanesKernel<<<gridPlanes, block, 0, stream>>>(d_imgA, d_imgB, d_planes, d_quantizer, d_statsB, numBins, fullW, fullH, margin, cropW, cropH);
     getLastCudaError("crPlanesKernel execution failed\n");
     Check(cufftExecR2C(forwardPlan, d_planes, d_spectra));
 
@@ -448,16 +565,16 @@ void CorrelationRatioRegistration::computeBinSumsFFT(const GrayQuantizer& quanti
     Check(cufftExecC2R(inverseRowPlan, d_crossSpectra, d_correlations));
 }
 
-void CorrelationRatioRegistration::launchCorrelationRatio(const GrayQuantizer& quantizer, double minDeviation, cudaStream_t stream) {
+void CorrelationRatioRegistration::launchCorrelationRatio(cudaStream_t stream) {
     const double numPixels = (double)cropW * cropH;
     dim3 block(CR_BLOCK_DIM_X, CR_BLOCK_DIM_Y);
     dim3 grid(iDivUp(searchDim, CR_BLOCK_DIM_X), iDivUp(searchDim, CR_BLOCK_DIM_Y));
     if (backend == CorrelationRatioBackend::Spatial) {
-        crCorrelationRatioKernel<<<grid, block, 0, stream>>>(d_binSums, d_windowDeviations, d_scoreMap, quantizer, numBins, searchDim, (size_t)searchDim * searchDim, (size_t)searchDim, 1.0, numPixels, minDeviation);
+        crCorrelationRatioKernel<<<grid, block, 0, stream>>>(d_binSums, d_windowDeviations, d_scoreMap, d_quantizer, d_statsB, numBins, searchDim, (size_t)searchDim * searchDim, (size_t)searchDim, 1.0, numPixels);
     }
     else {
         const double scale = 1.0 / ((double)fullW * fullH); // cuFFT leaves the inverse unscaled
-        crCorrelationRatioKernel<<<grid, block, 0, stream>>>(d_correlations, d_windowDeviations, d_scoreMap, quantizer, numBins, searchDim, (size_t)fullW, (size_t)numBins * fullW, scale, numPixels, minDeviation);
+        crCorrelationRatioKernel<<<grid, block, 0, stream>>>(d_correlations, d_windowDeviations, d_scoreMap, d_quantizer, d_statsB, numBins, searchDim, (size_t)fullW, (size_t)numBins * fullW, scale, numPixels);
     }
     getLastCudaError("crCorrelationRatioKernel execution failed\n");
 }
@@ -486,33 +603,22 @@ void CorrelationRatioRegistration::compute(const uchar* h_imgA, const uchar* h_i
 
     // 1. Quantize the template
     computeGrayHistograms(margin, stream);
-    Check(cudaStreamSynchronize(stream));
-    const GrayQuantizer quantizer = CrossMutualInformationFFTRegistration::quantizeKMeans(h_histograms, numBins);
+    launchQuantizeTemplate(stream);
 
     // 2. Variance of every window of B, and the sum of B over every template bin and shift
     launchWindowDeviations(stream);
-    double minDeviation = 0.0;
     if (backend == CorrelationRatioBackend::Spatial) {
-        computeBinSumsSpatial(quantizer, margin, stream);
+        computeBinSumsSpatial(margin, stream);
     }
     else {
         Check(cufftSetStream(forwardPlan, stream));
         Check(cufftSetStream(inverseColumnPlan, stream));
         Check(cufftSetStream(inverseRowPlan, stream));
-
-        double sumB = 0.0;
-        double sumSqB = 0.0;
-        for (int level = 0; level < GRAY_LEVELS; ++level) {
-            sumB += (double)level * h_histograms[GRAY_LEVELS + level];
-            sumSqB += (double)level * level * h_histograms[GRAY_LEVELS + level];
-        }
-        const double meanB = sumB / ((double)fullW * fullH);
-        const double varB = sumSqB / ((double)fullW * fullH) - meanB * meanB;
-        minDeviation = CR_FLAT_WINDOW * varB * cropW * cropH;
-        computeBinSumsFFT(quantizer, margin, (float)meanB, stream);
+        launchImageStatistics(stream);
+        computeBinSumsFFT(margin, stream);
     }
 
-    // 3. Correlation ratio and Find Max
-    launchCorrelationRatio(quantizer, minDeviation, stream);
+    // 3. Correlation ratio and Find Max. The copy of the score map is the only device to host transfer.
+    launchCorrelationRatio(stream);
     findArgmax(stream);
 }
