@@ -85,7 +85,7 @@ CR is on par with CMIF-FFT when both images show the same tissue contrast, remap
 
 ### Throughput
 
-Median ms per image pair, warm, upload included. "Best MI" includes CMIF-FFT.
+Median ms per image pair, warm, upload included. "Best MI" includes CMIF-FFT. More sizes, small search ranges, GPU memory and the effect of image content are in [docs/throughput.md](docs/throughput.md) (Traditional Chinese).
 
 | Size | Search | MI Sort | MI Hist | MI Hist2 | CMIF-FFT | CR | NGF-FFT | CR vs best MI | NGF vs best MI |
 |------|--------|---------|---------|----------|----------|----|---------|---------------|----------------|
