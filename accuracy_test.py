@@ -7,6 +7,8 @@ IMAGE_SIZES = [128, 256, 512, 1024]
 SEARCH_DIM = 15
 MI_TOLERANCE = 1e-3
 NGF_TOLERANCE = 1e-4
+CMIF_TOLERANCE = 1e-4
+CR_TOLERANCE = 1e-4
 
 
 def parse_result(output):
@@ -25,6 +27,12 @@ def parse_result(output):
         # Method 4 has its own score, so it is compared with the CPU NGF search
         "CPU_NGF": r"CPU Max NGF:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
         "NGF":     r"GPU \(NGF-FFT\) Max NGF:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
+        # Method 5 returns the full MI of 16-bin images, so it is compared with the CPU CMIF search
+        "CPU_CMIF": r"CPU Max CMIF:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
+        "CMIF":     r"GPU \(CMIF-FFT\) Max CMIF:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
+        # Method 6 returns a correlation ratio in [0, 1], so it is compared with the CPU CR search
+        "CPU_CR": r"CPU Max CR:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
+        "CR":     r"GPU \(CR\) Max CR:\s+([-\d\.e+]+)\s+\[(-?\d+),\s*(-?\d+)\]",
     }
 
     for name, pat in patterns.items():
@@ -99,12 +107,13 @@ def main():
             if not passed:
                 all_passed = False
 
-        # Method 4 (NGF-FFT)
-        if "CPU_NGF" not in methods or "NGF" not in methods:
-            print("  [ERROR] Could not parse NGF result")
-            all_passed = False
-        else:
-            passed, msg = check_match(methods["CPU_NGF"], methods["NGF"], "Method 4 (NGF-FFT)", "NGF", NGF_TOLERANCE)
+        # Method 4 (NGF-FFT), Method 5 (CMIF-FFT) and Method 6 (CR)
+        for metric, method_name, tolerance in [("NGF", "Method 4 (NGF-FFT)", NGF_TOLERANCE), ("CMIF", "Method 5 (CMIF-FFT)", CMIF_TOLERANCE), ("CR", "Method 6 (CR)", CR_TOLERANCE)]:
+            if f"CPU_{metric}" not in methods or metric not in methods:
+                print(f"  [ERROR] Could not parse {metric} result")
+                all_passed = False
+                continue
+            passed, msg = check_match(methods[f"CPU_{metric}"], methods[metric], method_name, metric, tolerance)
             print(msg)
             if not passed:
                 all_passed = False

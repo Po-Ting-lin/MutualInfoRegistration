@@ -1,4 +1,4 @@
-// Compares the MI methods with NGF-FFT.
+// Compares the MI methods (CMIF with 16 bins included) with CR (32 bins) and NGF-FFT.
 //   accuracy:   recovery rate of a known shift on 256x256 and 128x128 patches of the MR pair (T1 / PD)
 //   throughput: median time of repeated warm runs, image upload included
 // Usage: ./build/CompareMethods [accuracy|throughput]   (run in the repo root, default: both)
@@ -15,6 +15,8 @@
 #include "MutualInfoHistBasedRegistration.h"
 #include "MutualInfoHist2BasedRegistration.h"
 #include "NormalizedGradientFieldFFTRegistration.h"
+#include "CrossMutualInformationFFTRegistration.h"
+#include "CorrelationRatioRegistration.h"
 
 // Offset between img1-2048.png and img2-2048.png, taken from the MI peak at full resolution (NGF peaks 1 px away, at (42, 17)).
 // It is removed before the 4x downsampling, which leaves an uncertainty of 0.25 px in the "Real T1/PD" rows.
@@ -22,8 +24,12 @@ const int PAIR_OFFSET_X = 43;
 const int PAIR_OFFSET_Y = 17;
 const int DOWNSAMPLE = 4;
 
-const int NUM_METHODS = 4;
-const char* METHOD_NAMES[NUM_METHODS] = {"MI Sort", "MI Hist", "MI Hist2", "NGF-FFT"};
+const int CMIF_BINS = 16;
+const int CR_BINS = 32;
+
+const int NUM_METHODS = 6;
+const int NUM_MI_METHODS = 4; // the first ones
+const char* METHOD_NAMES[NUM_METHODS] = {"MI Sort", "MI Hist", "MI Hist2", "CMIF-FFT", "CR", "NGF-FFT"};
 
 // Returns the best shift in [-margin, margin]
 typedef std::function<cv::Point(const uchar* h_imgA, const uchar* h_imgB)> RegistrationFn;
@@ -101,6 +107,8 @@ RegistrationFn createMethod(int methodIdx, int imageSize, int searchDim, const s
         }
     }
     if (methodIdx == 2) return wrapCompute(std::make_shared<MutualInfoHist2BasedRegistration>(searchDim, imageSize, imageSize, cropSize, cropSize), margin, streams[0]);
+    if (methodIdx == 3) return wrapCompute(std::make_shared<CrossMutualInformationFFTRegistration>(searchDim, imageSize, imageSize, cropSize, cropSize, CMIF_BINS), margin, streams[0]);
+    if (methodIdx == 4) return wrapCompute(std::make_shared<CorrelationRatioRegistration>(searchDim, imageSize, imageSize, cropSize, cropSize, CR_BINS), margin, streams[0]);
     return wrapCompute(std::make_shared<NormalizedGradientFieldFFTRegistration>(searchDim, imageSize, imageSize, cropSize, cropSize), margin, streams[0]);
 }
 
@@ -216,9 +224,9 @@ double measureMedianMs(const RegistrationFn& run, const uchar* h_imgA, const uch
 void runThroughput(const cv::Mat& matT1, const cv::Mat& matPD, const std::vector<cudaStream_t>& streams) {
     printf("\n### Throughput: T1/PD pair, median ms per pair (pairs per second)\n\n| %-5s | %-6s |", "Size", "Search");
     for (const char* name : METHOD_NAMES) printf(" %-17s |", name);
-    printf(" NGF vs best MI |\n|-------|--------|");
+    printf(" CR vs best MI | NGF vs best MI |\n|-------|--------|");
     for (int m = 0; m < NUM_METHODS; ++m) printf("%s|", std::string(19, '-').c_str());
-    printf("----------------|\n");
+    printf("---------------|----------------|\n");
 
     for (int imageSize : {128, 256, 512, 1024, 2048}) {
         cv::Mat imgT1, imgPD;
@@ -231,7 +239,7 @@ void runThroughput(const cv::Mat& matT1, const cv::Mat& matPD, const std::vector
         for (int searchDim : {15, 25, 51}) {
             printf("| %-5d | %-6d |", imageSize, searchDim);
             double bestMI = 1e9;
-            double ngfMs = 0.0;
+            double methodMs[NUM_METHODS] = {};
             for (int m = 0; m < NUM_METHODS; ++m) {
                 const RegistrationFn run = createMethod(m, imageSize, searchDim, streams);
                 if (!run) {
@@ -239,11 +247,11 @@ void runThroughput(const cv::Mat& matT1, const cv::Mat& matPD, const std::vector
                     continue;
                 }
                 const double ms = measureMedianMs(run, imgA.h_data, imgB.h_data);
-                if (m == NUM_METHODS - 1) ngfMs = ms;
-                else bestMI = std::min(bestMI, ms);
+                methodMs[m] = ms;
+                if (m < NUM_MI_METHODS) bestMI = std::min(bestMI, ms);
                 printf(" %8.3f (%6.0f) |", ms, 1000.0 / ms);
             }
-            printf(" %13.1fx |\n", bestMI / ngfMs);
+            printf(" %12.1fx | %13.1fx |\n", bestMI / methodMs[4], bestMI / methodMs[5]);
             fflush(stdout);
         }
     }

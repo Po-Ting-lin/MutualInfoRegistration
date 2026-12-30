@@ -29,6 +29,10 @@ add_library(RegistrationMethods STATIC
     MutualInfoHist2BasedRegistration.h
     NormalizedGradientFieldFFTRegistration.cu
     NormalizedGradientFieldFFTRegistration.h
+    CrossMutualInformationFFTRegistration.cu
+    CrossMutualInformationFFTRegistration.h
+    CorrelationRatioRegistration.cu
+    CorrelationRatioRegistration.h
 )
 
 add_executable(MutualInfoRegistration main.cpp)

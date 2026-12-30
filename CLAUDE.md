@@ -15,8 +15,8 @@ The binaries are placed at `build/MutualInfoRegistration` and `build/CompareMeth
 ## Run
 
 ```bash
-./build/MutualInfoRegistration <image_size> <search_dim>
-# search_dim must be odd
+./build/MutualInfoRegistration <image_size> <search_dim> [cmif_bins] [cr_bins]
+# search_dim must be odd; cmif_bins (default 16) only affects Method 5, cr_bins (default 32) only Method 6
 # Example:
 ./build/MutualInfoRegistration 1024 15
 ```
@@ -28,12 +28,12 @@ Images are loaded from `img1.png` and `img2.png` in the repo root (falls back to
 ```bash
 python3 benchmark.py
 python3 accuracy_test.py                 # GPU methods vs their CPU references
-./build/CompareMethods                   # MI vs NGF: known-shift accuracy and warm throughput (run in the repo root)
+./build/CompareMethods                   # MI vs CMIF vs CR vs NGF: known-shift accuracy and warm throughput (run in the repo root)
 ```
 
 ## Architecture
 
-The program registers two grayscale images by exhaustively searching over a `searchDim × searchDim` grid of translational shifts and selecting the shift with maximum Mutual Information (MI). Four implementations run in sequence and their results are compared. A fifth one (Method 4) runs the same search with a different score, normalized gradient fields:
+The program registers two grayscale images by exhaustively searching over a `searchDim × searchDim` grid of translational shifts and selecting the shift with maximum Mutual Information (MI). Four implementations run in sequence and their results are compared. Method 4 runs the same search with a different score, normalized gradient fields. Method 5 computes MI with FFTs on quantized images. Method 6 computes the correlation ratio, in the spatial domain or with FFTs:
 
 | Method | Class | File |
 |--------|-------|------|
@@ -43,6 +43,10 @@ The program registers two grayscale images by exhaustively searching over a `sea
 | Method 3: Histogram-based GPU v2 | `MutualInfoHist2BasedRegistration` | `MutualInfoHist2BasedRegistration.{h,cu}` |
 | CPU NGF reference | — | `main.cpp` (`runCPUNGFSearch`) |
 | Method 4: NGF with cuFFT | `NormalizedGradientFieldFFTRegistration` | `NormalizedGradientFieldFFTRegistration.{h,cu}` |
+| CPU CMIF reference | — | `main.cpp` (`runCPUCMIFSearch`) |
+| Method 5: CMIF with cuFFT | `CrossMutualInformationFFTRegistration` | `CrossMutualInformationFFTRegistration.{h,cu}` |
+| CPU CR reference | — | `main.cpp` (`runCPUCRSearch`) |
+| Method 6: CR, spatial or cuFFT | `CorrelationRatioRegistration` | `CorrelationRatioRegistration.{h,cu}` |
 
 ### Method 1 — Sort-based (`MutualInfoSortBasedRegistration`)
 - Uses 8 CUDA streams for pipelining
@@ -67,11 +71,28 @@ The program registers two grayscale images by exhaustively searching over a `sea
 - The FFT is unpadded: `searchDim - 1 + cropSize <= imageSize`, so no searched shift wraps around
 - `epsilon` (constructor argument) defaults to the reference value 1e-5; noisy images need smoothing before registration
 
+### Method 5 — CMIF-FFT (`CrossMutualInformationFFTRegistration`)
+- 2D, translation-only version of arXiv:2106.14699 (reference code: https://github.com/MIDA-group/globalign)
+- K-means on the 256-level histograms (GPU histogram, host Lloyd iterations) maps each image to `numBins` bins (default 16); this needs one stream synchronization in the middle of `compute`
+- Correlation of level sets a and b = joint histogram entry (a, b) of every shift; `2 * numBins` R2C and `numBins²` C2R, batched by `numBins`; time does not depend on `searchDim`
+- The mean of each level set is removed before the FFT and added back in `cmifExtractJointCountsKernel`. Without it, single precision error reaches 0.5 counts at 2048² and rounding is no longer exact
+- Score is the full MI `H(A) + H(B) − H(A, B)` in bits; Methods 1 to 3 maximize `−H(A, B)` in nats and ignore `H(B)`, so their best shift can differ
+- GPU memory is about 0.9 GB at 1536² with 16 bins
+
+### Method 6 — CR (`CorrelationRatioRegistration`)
+- Score = `Var(E[B | bin of A]) / Var(B)` in [0, 1] (Roche et al. 1998); same as `1 − D(p, w)` of Matching by Tone Mapping (Hel-Or et al. 2014, Algorithm 1)
+- Only the template is quantized (`quantizeKMeans` of Method 5, default 32 bins). Quantizing B instead fails when B is a non-monotonic function of A
+- Needs the sum of B per template bin and shift; bin counts do not depend on the shift because the template never leaves B. `CorrelationRatioBackend::Auto` picks the backend from constants measured on an RTX 3080 (`CR_SPATIAL_*`); both give the same score
+- Spatial backend (`crBinSumsKernel`): block = 64×32 template tile × a group of shifts; one thread owns 3 neighbouring dx and its accumulators in shared memory, so no atomics in the pixel loop. The 3 sums are 21-bit lanes of one 64-bit integer; a tile must stay below 2²¹ / 255 = 8224 pixels. Exact, 4 MB at 1024², time grows with `searchDim²`; not available above roughly 150 bins (shared memory)
+- FFT backend: `numBins + 1` R2C, then the inverse split into C2C columns and C2R of only the first `searchDim` rows; `d_crossSpectra` reuses the memory of `d_planes`. The mean of B is removed first for single precision accuracy. Windows with almost no variance (`CR_FLAT_WINDOW`) score 0
+- The variance of B in every window is computed with integers from region sums (`crRegionSumsKernel`) in both backends
+- Assumes B is a function of A, so it is weaker than MI on the T1/PD pair, above all with a bias field
+
 ### MI Computation (post-histogram, both Hist methods)
 After building joint histograms, a `computeEntropyKernel` converts counts to `−p·log(p)` terms per shift, CUB `DeviceReduce::Sum` collapses each histogram to a scalar entropy, and `cub::DeviceReduce::ArgMax` finds the best shift.
 
 ### Correctness check
-`printComparison` verifies Methods 2 and 3 match Method 1's result within `1e-3` MI tolerance and exact shift agreement. `printNGFComparison` checks the whole score map of Method 4 against the CPU NGF search (`1e-4`).
+`printComparison` verifies Methods 2 and 3 match Method 1's result within `1e-3` MI tolerance and exact shift agreement. `printScoreMapComparison` checks the whole score maps of Methods 4 to 6 against their CPU searches (`1e-4`).
 
 ### Key constants and limits
 - `numBins = 256` (8-bit images, hardcoded)

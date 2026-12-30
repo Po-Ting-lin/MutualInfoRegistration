@@ -6,6 +6,8 @@
 #include "MutualInfoHistBasedRegistration.h"
 #include "MutualInfoHist2BasedRegistration.h"
 #include "NormalizedGradientFieldFFTRegistration.h"
+#include "CrossMutualInformationFFTRegistration.h"
+#include "CorrelationRatioRegistration.h"
 
 float computeMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
 float computeFullMI_CPU(const uchar* imgA, const uchar* imgB, int width, int height);
@@ -18,17 +20,23 @@ bool runMethod2(int imageSize, int searchDim, int cropSize, int margin, cudaStre
 void runMethod3(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, float& maxMI, int& bestX, int& bestY, double& totalTime);
 void runCPUNGFSearch(int searchDim, int cropSize, int margin, const cv::Mat& matA_full, const cv::Mat& matB_full, std::vector<float>& scoreMap, float& maxNGF, int& bestX, int& bestY, double& totalTime);
 void runMethod4(int imageSize, int searchDim, int cropSize, int margin, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, std::vector<float>& scoreMap, float& maxNGF, int& bestX, int& bestY, double& totalTime);
+void runCPUCMIFSearch(int searchDim, int cropSize, int margin, int numBins, const cv::Mat& matA_full, const cv::Mat& matB_full, std::vector<float>& scoreMap, float& maxMI, int& bestX, int& bestY, double& totalTime);
+void runMethod5(int imageSize, int searchDim, int cropSize, int margin, int numBins, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, std::vector<float>& scoreMap, float& maxMI, int& bestX, int& bestY, double& totalTime);
+void runCPUCRSearch(int searchDim, int cropSize, int margin, int numBins, const cv::Mat& matA_full, const cv::Mat& matB_full, std::vector<float>& scoreMap, float& maxCR, int& bestX, int& bestY, double& totalTime);
+void runMethod6(int imageSize, int searchDim, int cropSize, int margin, int numBins, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, std::vector<float>& scoreMap, float& maxCR, int& bestX, int& bestY, double& totalTime);
 void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, bool method2Ok, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2, float maxMI_GPU3, int bestX_GPU3, int bestY_GPU3, double totalTimeGPU3);
-void printNGFComparison(int margin, const std::vector<float>& scoreMapCPU, float maxNGF_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, const std::vector<float>& scoreMapGPU, float maxNGF_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU);
+void printScoreMapComparison(int methodIdx, const std::string& metric, const std::string& gpuName, int margin, const std::vector<float>& scoreMapCPU, float maxScoreCPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, const std::vector<float>& scoreMapGPU, float maxScoreGPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU);
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "Usage: ./MutualInfoRegistration <image_size> <search_dim>" << std::endl;
+        std::cerr << "Usage: ./MutualInfoRegistration <image_size> <search_dim> [cmif_bins, default 16] [cr_bins, default 32]" << std::endl;
         return -1;
     }
 
     int imageSize = std::atoi(argv[1]);
     int searchDim = std::atoi(argv[2]);
+    int cmifBins = argc > 3 ? std::atoi(argv[3]) : 16;
+    int crBins = argc > 4 ? std::atoi(argv[4]) : 32;
 
     if (imageSize < 1){
         std::cerr << "Error: image_size must be positive." << std::endl;
@@ -36,6 +44,14 @@ int main(int argc, char** argv) {
     }
     if (searchDim < 1 || searchDim % 2 == 0){
         std::cerr << "Error: search_dim must be a positive odd number." << std::endl;
+        return -1;
+    }
+    if (cmifBins < 2 || cmifBins > 256){
+        std::cerr << "Error: cmif_bins must be in [2, 256]." << std::endl;
+        return -1;
+    }
+    if (crBins < 2 || crBins > 256){
+        std::cerr << "Error: cr_bins must be in [2, 256]." << std::endl;
         return -1;
     }
 
@@ -52,6 +68,8 @@ int main(int argc, char** argv) {
     std::cout << "  Search Dim: " << searchDim << "x" << searchDim << std::endl;
     std::cout << "  Crop Size:  " << cropSize << "x" << cropSize << std::endl;
     std::cout << "  Margin:     " << margin << std::endl;
+    std::cout << "  CMIF Bins:  " << cmifBins << std::endl;
+    std::cout << "  CR Bins:    " << crBins << std::endl;
 
     // 1. Load & Resize Images
     cv::Mat matA_full, matB_full;
@@ -127,7 +145,39 @@ int main(int argc, char** argv) {
     double totalTimeNGF_GPU;
     runMethod4(imageSize, searchDim, cropSize, margin, streams[0], ptrA_full, ptrB_full, scoreMapNGF_GPU, maxNGF_GPU, bestX_NGF_GPU, bestY_NGF_GPU, totalTimeNGF_GPU);
 
-    // 9. Cleanup
+    // 9. Run CMIF on CPU (reference for Method 5) and Method 5 (CMIF with cuFFT)
+    std::vector<float> scoreMapCMIF_CPU;
+    float maxCMIF_CPU;
+    int bestX_CMIF_CPU;
+    int bestY_CMIF_CPU;
+    double totalTimeCMIF_CPU;
+    runCPUCMIFSearch(searchDim, cropSize, margin, cmifBins, matA_full, matB_full, scoreMapCMIF_CPU, maxCMIF_CPU, bestX_CMIF_CPU, bestY_CMIF_CPU, totalTimeCMIF_CPU);
+
+    std::cout << "Starting GPU Method 5 (CMIF-FFT)..." << std::endl;
+    std::vector<float> scoreMapCMIF_GPU;
+    float maxCMIF_GPU;
+    int bestX_CMIF_GPU;
+    int bestY_CMIF_GPU;
+    double totalTimeCMIF_GPU;
+    runMethod5(imageSize, searchDim, cropSize, margin, cmifBins, streams[0], ptrA_full, ptrB_full, scoreMapCMIF_GPU, maxCMIF_GPU, bestX_CMIF_GPU, bestY_CMIF_GPU, totalTimeCMIF_GPU);
+
+    // 10. Run CR on CPU (reference for Method 6) and Method 6 (CR)
+    std::vector<float> scoreMapCR_CPU;
+    float maxCR_CPU;
+    int bestX_CR_CPU;
+    int bestY_CR_CPU;
+    double totalTimeCR_CPU;
+    runCPUCRSearch(searchDim, cropSize, margin, crBins, matA_full, matB_full, scoreMapCR_CPU, maxCR_CPU, bestX_CR_CPU, bestY_CR_CPU, totalTimeCR_CPU);
+
+    std::cout << "Starting GPU Method 6 (CR)..." << std::endl;
+    std::vector<float> scoreMapCR_GPU;
+    float maxCR_GPU;
+    int bestX_CR_GPU;
+    int bestY_CR_GPU;
+    double totalTimeCR_GPU;
+    runMethod6(imageSize, searchDim, cropSize, margin, crBins, streams[0], ptrA_full, ptrB_full, scoreMapCR_GPU, maxCR_GPU, bestX_CR_GPU, bestY_CR_GPU, totalTimeCR_GPU);
+
+    // 11. Cleanup
     Check(cudaFreeHost(ptrA_full));
     Check(cudaFreeHost(ptrB_full));
     
@@ -136,13 +186,15 @@ int main(int argc, char** argv) {
         Check(cudaStreamDestroy(streams[i]));
     }
     
-    // 10. Comparison
+    // 12. Comparison
     printComparison(searchDim, margin,
                     maxMI_CPU, bestX_CPU, bestY_CPU, totalTimeCPU,
                     maxMI_GPU, bestX_GPU, bestY_GPU, totalTimeGPU,
                     method2Ok, maxMI_GPU2, bestX_GPU2, bestY_GPU2, totalTimeGPU2,
                     maxMI_GPU3, bestX_GPU3, bestY_GPU3, totalTimeGPU3);
-    printNGFComparison(margin, scoreMapNGF_CPU, maxNGF_CPU, bestX_NGF_CPU, bestY_NGF_CPU, totalTimeNGF_CPU, scoreMapNGF_GPU, maxNGF_GPU, bestX_NGF_GPU, bestY_NGF_GPU, totalTimeNGF_GPU);
+    printScoreMapComparison(4, "NGF", "NGF-FFT", margin, scoreMapNGF_CPU, maxNGF_CPU, bestX_NGF_CPU, bestY_NGF_CPU, totalTimeNGF_CPU, scoreMapNGF_GPU, maxNGF_GPU, bestX_NGF_GPU, bestY_NGF_GPU, totalTimeNGF_GPU);
+    printScoreMapComparison(5, "CMIF", "CMIF-FFT", margin, scoreMapCMIF_CPU, maxCMIF_CPU, bestX_CMIF_CPU, bestY_CMIF_CPU, totalTimeCMIF_CPU, scoreMapCMIF_GPU, maxCMIF_GPU, bestX_CMIF_GPU, bestY_CMIF_GPU, totalTimeCMIF_GPU);
+    printScoreMapComparison(6, "CR", "CR", margin, scoreMapCR_CPU, maxCR_CPU, bestX_CR_CPU, bestY_CR_CPU, totalTimeCR_CPU, scoreMapCR_GPU, maxCR_GPU, bestX_CR_GPU, bestY_CR_GPU, totalTimeCR_GPU);
 
     return 0;
 }
@@ -260,6 +312,35 @@ void runMethod4(int imageSize, int searchDim, int cropSize, int margin, cudaStre
     bestY = ngf.getBestY();
 }
 
+void runMethod5(int imageSize, int searchDim, int cropSize, int margin, int numBins, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, std::vector<float>& scoreMap, float& maxMI, int& bestX, int& bestY, double& totalTime) {
+    CrossMutualInformationFFTRegistration cmif(searchDim, imageSize, imageSize, cropSize, cropSize, numBins);
+
+    auto startSearch = std::chrono::high_resolution_clock::now();
+    cmif.compute(ptrA_full, ptrB_full, margin, stream);
+    auto endSearch = std::chrono::high_resolution_clock::now();
+    totalTime = std::chrono::duration<double, std::milli>(endSearch - startSearch).count();
+
+    scoreMap.assign(cmif.getScoreMap(), cmif.getScoreMap() + searchDim * searchDim);
+    maxMI = cmif.getMaxMI();
+    bestX = cmif.getBestX();
+    bestY = cmif.getBestY();
+}
+
+void runMethod6(int imageSize, int searchDim, int cropSize, int margin, int numBins, cudaStream_t stream, uchar* ptrA_full, uchar* ptrB_full, std::vector<float>& scoreMap, float& maxCR, int& bestX, int& bestY, double& totalTime) {
+    CorrelationRatioRegistration cr(searchDim, imageSize, imageSize, cropSize, cropSize, numBins);
+
+    auto startSearch = std::chrono::high_resolution_clock::now();
+    cr.compute(ptrA_full, ptrB_full, margin, stream);
+    auto endSearch = std::chrono::high_resolution_clock::now();
+    totalTime = std::chrono::duration<double, std::milli>(endSearch - startSearch).count();
+
+    scoreMap.assign(cr.getScoreMap(), cr.getScoreMap() + searchDim * searchDim);
+    std::cout << "  Backend: " << (cr.getBackend() == CorrelationRatioBackend::Spatial ? "spatial" : "FFT") << std::endl;
+    maxCR = cr.getMaxCR();
+    bestX = cr.getBestX();
+    bestY = cr.getBestY();
+}
+
 void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, float maxMI_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU, bool method2Ok, float maxMI_GPU2, int bestX_GPU2, int bestY_GPU2, double totalTimeGPU2, float maxMI_GPU3, int bestX_GPU3, int bestY_GPU3, double totalTimeGPU3){
     int shiftX_CPU = bestX_CPU - margin;
     int shiftY_CPU = bestY_CPU - margin;
@@ -315,26 +396,26 @@ void printComparison(int searchDim, int margin, float maxMI_CPU, int bestX_CPU, 
     }
 }
 
-// NGF scores are not comparable with MI values, so Method 4 is checked against its own CPU reference
-void printNGFComparison(int margin, const std::vector<float>& scoreMapCPU, float maxNGF_CPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, const std::vector<float>& scoreMapGPU, float maxNGF_GPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU) {
+// NGF, CMIF and CR scores are not comparable with the -H(A, B) of Methods 1 to 3, so Methods 4 to 6 are checked against their own CPU references
+void printScoreMapComparison(int methodIdx, const std::string& metric, const std::string& gpuName, int margin, const std::vector<float>& scoreMapCPU, float maxScoreCPU, int bestX_CPU, int bestY_CPU, double totalTimeCPU, const std::vector<float>& scoreMapGPU, float maxScoreGPU, int bestX_GPU, int bestY_GPU, double totalTimeGPU) {
     float maxMapDiff = 0.0f;
     for (size_t i = 0; i < scoreMapCPU.size(); ++i) {
         maxMapDiff = std::max(maxMapDiff, std::fabs(scoreMapCPU[i] - scoreMapGPU[i]));
     }
 
-    std::cout << "\nNGF (Method 4):" << std::endl;
-    std::cout << "  CPU (NGF) Time:     " << totalTimeCPU << " ms" << std::endl;
-    std::cout << "  GPU (NGF-FFT) Time: " << totalTimeGPU << " ms" << std::endl;
-    std::cout << "  Speedup (NGF-FFT vs CPU NGF): " << totalTimeCPU / totalTimeGPU << "x" << std::endl;
-    std::cout << "  CPU Max NGF:           " << maxNGF_CPU << " [" << bestX_CPU - margin << ", " << bestY_CPU - margin << "]" << std::endl;
-    std::cout << "  GPU (NGF-FFT) Max NGF: " << maxNGF_GPU << " [" << bestX_GPU - margin << ", " << bestY_GPU - margin << "]" << std::endl;
+    std::cout << "\n" << metric << " (Method " << methodIdx << "):" << std::endl;
+    std::cout << "  CPU (" << metric << ") Time:     " << totalTimeCPU << " ms" << std::endl;
+    std::cout << "  GPU (" << gpuName << ") Time: " << totalTimeGPU << " ms" << std::endl;
+    std::cout << "  Speedup (" << gpuName << " vs CPU " << metric << "): " << totalTimeCPU / totalTimeGPU << "x" << std::endl;
+    std::cout << "  CPU Max " << metric << ":           " << maxScoreCPU << " [" << bestX_CPU - margin << ", " << bestY_CPU - margin << "]" << std::endl;
+    std::cout << "  GPU (" << gpuName << ") Max " << metric << ": " << maxScoreGPU << " [" << bestX_GPU - margin << ", " << bestY_GPU - margin << "]" << std::endl;
     std::cout << "  Score map max diff:    " << maxMapDiff << std::endl;
 
     if (maxMapDiff < 1e-4f && bestX_CPU == bestX_GPU && bestY_CPU == bestY_GPU) {
-        std::cout << "  [PASS] Method 4 matches CPU NGF!" << std::endl;
+        std::cout << "  [PASS] Method " << methodIdx << " matches CPU " << metric << "!" << std::endl;
     }
     else {
-        std::cout << "  [FAIL] Method 4 mismatch!" << std::endl;
+        std::cout << "  [FAIL] Method " << methodIdx << " mismatch!" << std::endl;
     }
 }
 
@@ -506,4 +587,119 @@ void runCPUNGFSearch(int searchDim, int cropSize, int margin, const cv::Mat& mat
     auto end = std::chrono::high_resolution_clock::now();
     totalTime = std::chrono::duration<double, std::milli>(end - start).count();
     std::cout << "CPU NGF Search Complete. Time: " << totalTime << " ms" << std::endl;
+}
+
+// Direct evaluation of CMIF: k-means quantization, then one joint histogram and I(A, B) = H(A) + H(B) - H(A, B) in bits per shift
+void runCPUCMIFSearch(int searchDim, int cropSize, int margin, int numBins, const cv::Mat& matA_full, const cv::Mat& matB_full, std::vector<float>& scoreMap, float& maxMI, int& bestX, int& bestY, double& totalTime) {
+    std::cout << "Starting CPU CMIF Search..." << std::endl;
+    auto start = std::chrono::high_resolution_clock::now();
+
+    auto quantize = [&](const cv::Mat& img) {
+        std::vector<unsigned int> histogram(256, 0);
+        for (int y = 0; y < img.rows; ++y) {
+            for (int x = 0; x < img.cols; ++x) histogram[img.at<uchar>(y, x)]++;
+        }
+        const GrayQuantizer quantizer = CrossMutualInformationFFTRegistration::quantizeKMeans(histogram.data(), numBins);
+        cv::Mat bins;
+        cv::LUT(img, cv::Mat(1, 256, CV_8U, (void*)quantizer.lut), bins);
+        return bins;
+    };
+    const cv::Mat binsA = quantize(matA_full(cv::Rect(margin, margin, cropSize, cropSize)));
+    const cv::Mat binsB = quantize(matB_full);
+
+    const double numPixels = (double)cropSize * cropSize;
+    auto plog2p = [&](int count) { return count > 0 ? count / numPixels * std::log2(count / numPixels) : 0.0; };
+
+    scoreMap.assign(searchDim * searchDim, 0.0f);
+    maxMI = -1e9f;
+    bestX = -1;
+    bestY = -1;
+    for (int dy = 0; dy < searchDim; ++dy) {
+        for (int dx = 0; dx < searchDim; ++dx) {
+            std::vector<int> histA(numBins, 0), histB(numBins, 0), jointHist(numBins * numBins, 0);
+            for (int y = 0; y < cropSize; ++y) {
+                const uchar* rowA = binsA.ptr(y);
+                const uchar* rowB = binsB.ptr(y + dy) + dx;
+                for (int x = 0; x < cropSize; ++x) {
+                    histA[rowA[x]]++;
+                    histB[rowB[x]]++;
+                    jointHist[rowA[x] * numBins + rowB[x]]++;
+                }
+            }
+
+            double mi = 0.0;
+            for (int count : jointHist) mi += plog2p(count);
+            for (int count : histA) mi -= plog2p(count);
+            for (int count : histB) mi -= plog2p(count);
+
+            scoreMap[dy * searchDim + dx] = (float)mi;
+            if (scoreMap[dy * searchDim + dx] > maxMI) {
+                maxMI = scoreMap[dy * searchDim + dx];
+                bestX = dx;
+                bestY = dy;
+            }
+        }
+    }
+
+    auto end = std::chrono::high_resolution_clock::now();
+    totalTime = std::chrono::duration<double, std::milli>(end - start).count();
+    std::cout << "CPU CMIF Search Complete. Time: " << totalTime << " ms" << std::endl;
+}
+
+// Direct evaluation of the correlation ratio as Roche et al. define it: 1 - sum(N_i * var(B | bin i of A)) / (N * var(B))
+void runCPUCRSearch(int searchDim, int cropSize, int margin, int numBins, const cv::Mat& matA_full, const cv::Mat& matB_full, std::vector<float>& scoreMap, float& maxCR, int& bestX, int& bestY, double& totalTime) {
+    std::cout << "Starting CPU CR Search..." << std::endl;
+    auto start = std::chrono::high_resolution_clock::now();
+
+    const cv::Mat cropA = matA_full(cv::Rect(margin, margin, cropSize, cropSize));
+    std::vector<unsigned int> histogram(256, 0);
+    for (int y = 0; y < cropSize; ++y) {
+        for (int x = 0; x < cropSize; ++x) histogram[cropA.at<uchar>(y, x)]++;
+    }
+    const GrayQuantizer quantizer = CrossMutualInformationFFTRegistration::quantizeKMeans(histogram.data(), numBins);
+    cv::Mat binsA;
+    cv::LUT(cropA, cv::Mat(1, 256, CV_8U, (void*)quantizer.lut), binsA);
+
+    // Sum of squared deviations from the mean
+    auto deviation = [](double count, double sum, double sumSq) { return count > 0 ? sumSq - sum * sum / count : 0.0; };
+
+    scoreMap.assign(searchDim * searchDim, 0.0f);
+    maxCR = -1e9f;
+    bestX = -1;
+    bestY = -1;
+    for (int dy = 0; dy < searchDim; ++dy) {
+        for (int dx = 0; dx < searchDim; ++dx) {
+            std::vector<long long> counts(numBins, 0), sums(numBins, 0), sumSqs(numBins, 0);
+            for (int y = 0; y < cropSize; ++y) {
+                const uchar* rowA = binsA.ptr(y);
+                const uchar* rowB = matB_full.ptr(y + dy) + dx;
+                for (int x = 0; x < cropSize; ++x) {
+                    counts[rowA[x]]++;
+                    sums[rowA[x]] += rowB[x];
+                    sumSqs[rowA[x]] += rowB[x] * rowB[x];
+                }
+            }
+
+            double within = 0.0;
+            long long count = 0, sum = 0, sumSq = 0;
+            for (int c = 0; c < numBins; ++c) {
+                within += deviation((double)counts[c], (double)sums[c], (double)sumSqs[c]);
+                count += counts[c];
+                sum += sums[c];
+                sumSq += sumSqs[c];
+            }
+            const double total = deviation((double)count, (double)sum, (double)sumSq);
+
+            scoreMap[dy * searchDim + dx] = total > 0.0 ? (float)(1.0 - within / total) : 0.0f;
+            if (scoreMap[dy * searchDim + dx] > maxCR) {
+                maxCR = scoreMap[dy * searchDim + dx];
+                bestX = dx;
+                bestY = dy;
+            }
+        }
+    }
+
+    auto end = std::chrono::high_resolution_clock::now();
+    totalTime = std::chrono::duration<double, std::milli>(end - start).count();
+    std::cout << "CPU CR Search Complete. Time: " << totalTime << " ms" << std::endl;
 }
