@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CR explained</title>
+<meta name="claude:search" content="Interactive explainer of the correlation ratio (CR), which asks how well the gray levels of one image predict the other. Drag the yellow frame and watch the grouped dot plot, the variance bar and the score map change. Red header with synthetic images and dot plots, plus measured results on which images it suits.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#171717,#f1f1f1);--soft:light-dark(#565656,#b9b9b9);--line:light-dark(#d9d9d9,#3a3a3a);--cell:light-dark(#ececec,#2a2a2a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p,figure,ol,ul{margin:0}
+h1{font-size:clamp(32px,4.4vw,50px);line-height:1.15;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.25;font-weight:800;text-wrap:balance}
+h3{font-size:17px;line-height:1.4;font-weight:700}
+p{max-width:42em;text-wrap:pretty}
+a{color:inherit;text-underline-offset:3px}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto;display:grid;gap:clamp(18px,2.2vw,28px)}
+.in>*{grid-column:1/-1}
+.hero{background:var(--field);color:#fff}
+.alt{background:light-dark(#f4f4f4,#1c1c1c)}
+.lead{font-size:18px}
+.row{display:grid;gap:clamp(14px,2vw,28px);grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
+.three{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stackp{display:grid;gap:12px;align-content:start}
+figure{display:grid;gap:8px;align-content:start}
+figcaption{font-size:15px;line-height:1.5}
+.soft{color:var(--soft);font-size:15px}
+.hero .soft{color:#fff}
+.pic{position:relative;aspect-ratio:1;background:var(--cell);touch-action:none}
+.pic canvas,.pic svg{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
+.box{position:absolute;outline:3px solid var(--hot);box-shadow:0 0 0 5px #0009;cursor:grab;touch-action:none}
+.box.fixed{cursor:default}
+svg.sq{width:100%;aspect-ratio:1;display:block}
+svg text{font-family:inherit;font-weight:600}
+.map rect{cursor:pointer}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}
+.ctl label{display:flex;gap:12px;align-items:center;min-height:44px;font-variant-numeric:tabular-nums}
+.ctl b{min-width:2.2em}
+input[type=range]{width:180px;height:44px;accent-color:var(--knob,var(--mark));margin:0}
+.hero input[type=range]{--knob:var(--hot)}
+button{font:inherit;font-weight:700;min-height:44px;padding:6px 18px;border:0;border-radius:6px;background:var(--mark);color:var(--bg);cursor:pointer}
+.hero button{background:var(--hot);color:#111}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}.hero :focus-visible{outline-color:#fff}
+.num{font-variant-numeric:tabular-nums}
+.swatch{display:inline-block;width:22px;height:22px;border:1px solid #8888;vertical-align:-5px}
+.fit{display:grid;gap:14px}
+.fit div{display:grid;grid-template-columns:minmax(0,21em) minmax(0,1fr) 4.2em;gap:4px 18px;align-items:center}
+.fit i{position:relative;height:14px;background:var(--cell);display:block}
+.fit i::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);background:var(--mark);border-radius:0 4px 4px 0}
+.fit i::after{content:"";position:absolute;top:-5px;bottom:-5px;left:calc(var(--b) - 1.5px);width:3px;background:var(--ink)}
+.fit b{text-align:right;font-variant-numeric:tabular-nums}
+.steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:18px 34px}
+.steps li{position:relative;border-top:3px solid var(--mark);padding-top:10px;font-size:15px;line-height:1.6}
+.steps b{display:block;font-size:17px}
+.steps li+li::before{content:"";position:absolute;left:-23px;top:-8px;border-left:11px solid var(--mark);border-block:6.5px solid transparent}
+.foot{border-top:1px solid var(--line);font-size:15px;color:var(--soft)}
+@media(max-width:940px){.row{grid-template-columns:repeat(2,minmax(0,1fr))}.keep3{grid-template-columns:repeat(3,minmax(0,1fr))}.wide1{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.fit div{grid-template-columns:minmax(0,1fr) 4.2em}.fit span{grid-column:1/-1}.three:not(.keep3){grid-template-columns:minmax(0,1fr)}.ctl label{width:100%}input[type=range]{flex:1;width:auto}.keep3{gap:10px}}
+
+@media(max-width:1210px){.steps li+li::before{display:none}}
+:root{--field:#ab2f17;--deep:#5f1609;--hot:#ffdf6b;--mark:light-dark(#ab2f17,#ff9d84)}
+.split{display:grid;gap:6px}
+.split div{display:flex;height:40px;background:var(--deep);border-radius:4px;overflow:hidden}
+.split i{background:var(--hot);transition:width .2s}
+.split p{display:flex;gap:2px 16px;max-width:none;flex-wrap:wrap;font-weight:700}.split span:last-child{margin-left:auto}
+table{border-collapse:collapse;width:100%}th,td{text-align:right;padding:8px 6px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{font-size:15px}
+.lanes{display:grid;grid-template-columns:21fr 21fr 21fr 1fr;gap:2px;text-align:center;line-height:1.4;font-weight:700}
+.lanes i{font-style:normal;background:var(--mark);color:var(--bg);padding:12px 4px}.lanes u{background:var(--line)}
+.bars{display:grid;gap:10px}.bars div{display:grid;grid-template-columns:4em minmax(0,1fr);gap:14px;align-items:center}
+.bars span{display:flex;align-items:center;gap:10px;white-space:nowrap}.bars i{height:16px;width:var(--v);background:var(--mark);border-radius:0 4px 4px 0;flex:none}
+@media(max-width:560px){.bars i{width:calc(var(--v)*.6)}.bars div{grid-template-columns:2.6em minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.split i{transition:none}}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="in">
+<h1>CR: can the gray level of A predict B?</h1>
+<p class="lead">Group the pixels by the gray level of A and look at how tidy the B values in each group are. Aligned, every group shrinks to a small cluster; misaligned, it spreads out. Drag the yellow frame on B, or use the sliders.</p>
+<div class="row">
+<figure><div class="pic"><canvas id="imgA" role="img" aria-label="Image A with the fixed template"></canvas><div id="tpl" class="box fixed"></div></div><figcaption><b>Image A</b><br>The yellow frame is the template; it stays fixed</figcaption></figure>
+<figure><div class="pic"><canvas id="imgB" role="img" aria-label="Image B with the movable search window"></canvas><div id="win" class="box"></div></div><figcaption><b>Image B</b><br>Same structure, completely different gray levels</figcaption></figure>
+<figure><svg id="dots" class="sq" role="img" aria-label="Gray levels of B grouped by the gray level of A, with the mean of each group"></svg><figcaption><b>Each dot is one pixel</b><br>Across: group by gray level of A. Height: gray level of B. Yellow lines: group means</figcaption></figure>
+<figure><svg id="map" class="sq map" role="img" aria-label="CR of each of the 81 shifts"></svg><figcaption><b>CR of every shift</b>, whiter is higher<br><span id="read" class="num"></span></figcaption></figure>
+</div>
+<div class="ctl"><label for="dx">Horizontal dx <input type="range" id="dx" min="-4" max="4" step="1" value="-3"><b id="dxv" class="num">−3</b></label><label for="dy">Vertical dy <input type="range" id="dy" min="-4" max="4" step="1" value="3"><b id="dyv" class="num">+3</b></label><button type="button" id="best">Go to the best shift</button></div>
+<div class="split" id="split"></div>
+<p>The full bar is the total variance of B inside the yellow frame. <b>CR = variance explained by the group means ÷ total variance</b>, between 0 and 1. At 1, the gray level of A tells you B exactly; at 0, it tells you nothing.</p>
+</div></header>
+
+<section class="band"><div class="in">
+<h2>Any mapping works, except one-to-many</h2>
+<p>All four cases are already at the correct shift. In the first three, every group is one tight cluster and CR is close to 1. In the last one, a single gray level of A meets two gray levels of B. The mean falls between them and predicts neither.</p>
+<div class="row" id="modes"></div>
+<p>CR has a direction: the image that gets grouped is the first one, A. In the one-to-many case, swapping A and B can change the score, because seen from the other side the mapping is many-to-one.</p>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>Why it is fast: only a few sums per shift</h2>
+<div class="row two wide1">
+<div class="stackp"><p>The template does not move, so the number of pixels in each group never changes. For a new shift, only the sum of B has to be computed again. With 32 groups that is 32 numbers, while a joint histogram with 256 levels has 256 × 256 = 65,536 cells.</p>
+<table class="num"><thead><tr><th>Group of A</th><th>Pixels</th><th>Sum of B</th><th>Mean</th></tr></thead><tbody id="tab"></tbody></table><p class="soft">The pixel counts are the same at every shift. The last two columns follow the sliders at the top.</p></div>
+<div class="stackp"><h3>One addition updates three shifts</h3><p>On the GPU, the sums of three neighboring dx are packed into one 64-bit integer.</p>
+<div class="lanes" role="img" aria-label="A 64-bit integer split into three 21-bit parts, one per shift, with one bit unused"><i>dx<br>21 bits</i><i>dx + 1<br>21 bits</i><i>dx + 2<br>21 bits</i><u></u></div>
+<p>A 64×32 tile adds up to at most 2048 × 255 = 522,240, below the 2,097,152 values that 21 bits can hold. It cannot overflow, and because everything is an integer, there is no rounding error.</p></div>
+</div>
+<h3>Time for a 1024² image with 32 groups</h3>
+<div class="bars" id="bars"></div>
+<p class="soft">Small search ranges use direct sums. Large ones use the FFT with one cross-correlation per group, and from there the time hardly grows. The program picks the faster way by itself.</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Best for same-contrast images with heavy noise, when speed counts</h2>
+<p>Measured share of trials that found the exact shift. The thin vertical line marks the best of the four methods MI, CMIF, CR and NGF.</p>
+<div class="fit" id="fit"></div>
+<div class="row two wide1"><div class="stackp"><h3>Good fit</h3><p>Two images with the same contrast, or with inverted or remapped gray levels. Under heavy noise its accuracy is close to CMIF and it is more than ten times faster (1024², ±12 px: 0.92 ms against 11.7 ms).</p></div><div class="stackp"><h3>Poor fit</h3><p>Cross-modality images, above all with uneven brightness. One gray level in T1, for example, can match several in PD, which is the one-to-many case above.</p></div></div>
+</div></section>
+<footer class="band foot"><div class="in"><p>The interactive figures use synthetic 28×28 images and 4 groups; the page computes the numbers live. Measurements: 256² images, ±12 px search, 200 trials per row, CR with 32 groups; speed on an RTX 3080. The cross-modality images are a single T1/PD brain MRI pair.</p><p>Method by Roche et al. (1998): <a href="https://doi.org/10.1007/BFb0056301">The correlation ratio as a new similarity measure for multimodal image registration</a>.</p></div></footer>
+<script>
+{
+// Demo images: synthetic, N×N. The central T×T of A is the template; S×S shifts are searched on B.
+const N = 28, M = 4, T = 20, S = 9, TRUE = [2, -1];
+const range = n => [...Array(n).keys()];
+const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const gauss = r => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+const inside = (x, y, cx, cy, a, b) => ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2 < 1;
+// 0 background, 1 outer ring, 2 body, 3 inner structures
+const label = (x, y) => inside(x, y, 11.5, 15.5, 2.7, 3.7) || (x >= 16 && x <= 18 && y >= 9 && y <= 12) ? 3 : inside(x, y, 14, 14, 7.4, 7.6) ? 2 : inside(x, y, 14, 14, 9.2, 9.4) ? 1 : 0;
+const makeImage = (level, [sx, sy], sigma, seed) => { const r = rng(seed); return range(N * N).map(i => { const x = i % N - sx, y = (i / N | 0) - sy; return Math.max(0, Math.min(255, Math.round(level(label(x, y), x) + sigma * gauss(r)))); }); };
+const mapShifts = f => range(S * S).map(i => f(i % S - M, (i / S | 0) - M));
+const argmax = v => v.indexOf(Math.max(...v));
+// Visits every pixel pair at the given shift
+const eachPair = (dx, dy, f) => { for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) f((y + M) * N + x + M, (y + M + dy) * N + x + M + dx, y * T + x); };
+// 1D k-means: returns the bin of each pixel and the center of each bin
+const kmeans = (img, K) => { const lo = Math.min(...img), hi = Math.max(...img); let c = range(K).map(k => lo + (hi - lo) * (k + .5) / K); const near = v => c.reduce((b, q, k) => Math.abs(v - q) < Math.abs(v - c[b]) ? k : b, 0); for (let it = 0; it < 20; it++) { const s = c.map(() => 0), n = c.map(() => 0); for (const v of img) { const k = near(v); s[k] += v; n[k]++; } c = c.map((q, k) => n[k] ? s[k] / n[k] : q); } return { bin: img.map(near), center: c }; };
+// CR = variance of B between the groups / total variance of B, grouped by the bin of A
+const correlationRatio = (bins, img, K, dx, dy) => { const n = Array(K).fill(0), s = Array(K).fill(0); let sum = 0, sq = 0; eachPair(dx, dy, (i, j) => { const v = img[j]; n[bins[i]]++; s[bins[i]] += v; sum += v; sq += v * v; }); const P = T * T, total = sq - sum * sum / P; const between = s.reduce((a, v, k) => a + (n[k] ? v * v / n[k] : 0), 0) - sum * sum / P; return { n, s, mean: sum / P, total: total / P, between: between / P, cr: total > 0 ? between / total : 0 }; };
+const $ = id => document.getElementById(id);
+const st = { dx: -3, dy: 3 };
+const gray = v => `rgb(${v},${v},${v})`;
+const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+// Draws an image with its real gray levels
+const drawGray = (id, img) => { const c = $(id), g = c.getContext('2d'); c.width = c.height = N; const d = g.createImageData(N, N); img.forEach((v, i) => d.data.set([v, v, v, 255], 4 * i)); g.putImageData(d, 0, 0); };
+// Draws values as a grid of cells; color(v) returns a CSS color
+const drawCells = (svg, vals, w, color, extra = () => '') => { svg.setAttribute('viewBox', `0 0 ${w} ${vals.length / w}`); svg.innerHTML = vals.map((v, i) => `<rect x="${i % w + .03}" y="${(i / w | 0) + .03}" width=".94" height=".94" style="fill:${color(v)}" ${extra(v, i)}/>`).join(''); };
+const mix = (p, hi, lo) => `color-mix(in oklab, ${hi} ${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%, ${lo})`;
+const onBand = p => mix(p, '#fff', 'var(--deep)');
+const onPage = p => mix(p, 'var(--mark)', 'var(--cell)');
+// Score map over the shifts: hover shows the value, a click moves to that shift
+const scoreMap = (svgId, readId, vals, color, fmt, onPick) => {
+    const svg = $(svgId), read = $(readId);
+    const say = i => { read.textContent = `dx ${signed(i % S - M)}, dy ${signed((i / S | 0) - M)}: ${fmt(vals[i])}`; };
+    const here = () => (st.dy + M) * S + st.dx + M;
+    drawCells(svg, vals, S, color, (v, i) => `data-i="${i}"`);
+    svg.insertAdjacentHTML('beforeend', '<rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:#000;stroke-width:.26"/><rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:var(--hot);stroke-width:.15"/>');
+    svg.onpointermove = e => { if (e.target.dataset.i) say(+e.target.dataset.i); };
+    svg.onpointerleave = () => say(here());
+    if (onPick) svg.onclick = e => { if (e.target.dataset.i) { const i = +e.target.dataset.i; onPick(i % S - M, (i / S | 0) - M); } };
+    return () => { svg.querySelectorAll('.cur').forEach(r => { r.setAttribute('x', st.dx + M); r.setAttribute('y', st.dy + M); }); say(here()); };
+};
+const place = (el, dx, dy) => { el.style.cssText = `left:${(M + dx) / N * 100}%;top:${(M + dy) / N * 100}%;width:${T / N * 100}%;height:${T / N * 100}%`; };
+// Sliders, button and dragging the yellow frame all change the same shift
+const wire = (best, render) => {
+    const go = (dx, dy) => { const c = v => Math.max(-M, Math.min(M, v)); st.dx = c(dx); st.dy = c(dy); $('dx').value = st.dx; $('dy').value = st.dy; $('dxv').textContent = signed(st.dx); $('dyv').textContent = signed(st.dy); place($('win'), st.dx, st.dy); render(); };
+    $('dx').oninput = $('dy').oninput = () => go(+$('dx').value, +$('dy').value);
+    $('best').onclick = () => go(best % S - M, (best / S | 0) - M);
+    let from = null;
+    $('win').onpointerdown = e => { from = [e.clientX, e.clientY, st.dx, st.dy]; $('win').setPointerCapture(e.pointerId); e.preventDefault(); };
+    $('win').onpointermove = e => { if (!from) return; const u = $('win').parentNode.clientWidth / N; go(from[2] + Math.round((e.clientX - from[0]) / u), from[3] + Math.round((e.clientY - from[1]) / u)); };
+    $('win').onpointerup = $('win').onpointercancel = () => { from = null; };
+    place($('tpl'), 0, 0);
+    return go;
+};
+const drawFit = rows => { $('fit').innerHTML = rows.map(([name, v, best]) => `<div><span>${name}</span><i style="--v:${v}%;--b:${best}%"></i><b>${v}%</b></div>`).join(''); };
+const K = 4, LA = [25, 215, 130, 70], LB = [35, 90, 225, 160];
+const A = makeImage(l => LA[l], [0, 0], 4, 1), B = makeImage(l => LB[l], TRUE, 4, 2), qa = kmeans(A, K);
+const all = mapShifts((x, y) => correlationRatio(qa.bin, B, K, x, y)), crs = all.map(r => r.cr);
+drawGray('imgA', A); drawGray('imgB', B);
+let go = null;
+const moveMap = scoreMap('map', 'read', crs, v => onBand(v), v => 'CR ' + v.toFixed(3), (x, y) => go(x, y));
+// Dot plot: across = group of A (with fixed jitter against overlap), height = gray level of B
+const jit = range(T * T).map(rng(9));
+const dots = (bins, center, img, r, [dx, dy], dot, line) => {
+    const w = 25, y = v => 88 - v / 255 * 84; let s = `<path d="M0 88H100" stroke="currentColor" stroke-width=".4"/>`;
+    eachPair(dx, dy, (i, j, p) => { s += `<circle cx="${(bins[i] * w + 4 + jit[p] * 17).toFixed(1)}" cy="${y(img[j]).toFixed(1)}" r="1" style="fill:${dot}" fill-opacity=".6"/>`; });
+    r.s.forEach((v, k) => { if (r.n[k]) s += `<rect x="${k * w + 2}" y="${(y(v / r.n[k]) - 1).toFixed(1)}" width="21" height="2" style="fill:${line}"/>`; s += `<rect x="${k * w + 2}" y="91" width="21" height="8" fill="${gray(Math.round(center[k]))}" stroke="#8888" stroke-width=".3"/>`; });
+    return s;
+};
+const render = () => {
+    const r = all[(st.dy + M) * S + st.dx + M], sq = v => Math.round(v).toLocaleString('en-US');
+    $('dots').setAttribute('viewBox', '0 0 100 100'); $('dots').innerHTML = dots(qa.bin, qa.center, B, r, [st.dx, st.dy], '#fff', 'var(--hot)');
+    $('split').innerHTML = `<div role="img" aria-label="Explained variance: ${(r.cr * 100).toFixed(1)}%"><i style="width:${(r.cr * 100).toFixed(2)}%"></i></div><p class="num"><span>Explained by the group means: ${sq(r.between)}</span> <span>CR = ${r.cr.toFixed(3)}</span><span>Left inside the groups: ${sq(r.total - r.between)}</span></p>`;
+    $('tab').innerHTML = r.n.map((n, k) => `<tr><td><span class="swatch" style="background:${gray(Math.round(qa.center[k]))}"></span></td><td>${n}</td><td>${r.s[k].toLocaleString('en-US')}</td><td>${n ? (r.s[k] / n).toFixed(1) : '–'}</td></tr>`).join('');
+    moveMap();
+};
+go = wire(argmax(crs), render); go(st.dx, st.dy);
+const modes = [['Same contrast', l => LA[l]], ['Inverted', l => 255 - LA[l]], ['Remapped', l => LB[l]], ['One-to-many', (l, x) => l === 2 ? (x < 14 ? 225 : 60) : LB[l]]];
+$('modes').innerHTML = modes.map(([name], m) => `<figure><h3>${name}</h3><svg class="sq" id="mode${m}" viewBox="0 0 100 100" role="img" aria-label="${name}: gray levels of B in each group"></svg><figcaption class="num" id="cap${m}"></figcaption></figure>`).join('');
+modes.forEach(([, f], m) => {
+    const b = makeImage(f, TRUE, 4, 2), r = correlationRatio(qa.bin, b, K, ...TRUE), qb = kmeans(b, K);
+    // Swapped: group by the gray level of B and predict A
+    const n = Array(K).fill(0), s = Array(K).fill(0); let sum = 0, sq = 0; eachPair(...TRUE, (i, j) => { const v = A[i]; n[qb.bin[j]]++; s[qb.bin[j]] += v; sum += v; sq += v * v; });
+    const base = sum * sum / (T * T), back = (s.reduce((q, v, k) => q + (n[k] ? v * v / n[k] : 0), 0) - base) / (sq - base);
+    $('mode' + m).innerHTML = dots(qa.bin, qa.center, b, r, TRUE, 'var(--ink)', 'var(--mark)');
+    $('cap' + m).innerHTML = `<b>CR ${r.cr.toFixed(2)}</b><br>A and B swapped: ${back.toFixed(2)}`;
+});
+$('bars').innerHTML = [['±7', .527, 'direct sums'], ['±12', .921, 'direct sums'], ['±25', 2.284, 'FFT']].map(([n, v, how]) => `<div><b class="num">${n}</b><span class="num"><i style="--v:${(v / 2.284 * 62).toFixed(1)}%"></i>${v.toFixed(2)} ms (${how})</span></div>`).join('');
+drawFit([['Same, inverted or remapped, low noise', 100, 100], ['Same contrast, uneven brightness', 87, 99], ['Same contrast, heavy noise', 83, 85], ['Cross-modality, clean', 91.5, 100], ['Cross-modality, uneven brightness', 34.5, 100], ['Cross-modality, noisy', 34, 72.5], ['Cross-modality, noisy, smoothed', 50.5, 95]]);
+}
+</script>
+</body>
+</html>

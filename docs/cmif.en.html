@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CMIF explained</title>
+<meta name="claude:search" content="Interactive explainer of CMIF, which uses the FFT to compute the mutual information of every shift at once. Drag the yellow frame on image B and watch the joint histogram, the entropy bars and the score map change. Blue header with synthetic images and grid figures, plus measured results on which images it suits.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141414);--ink:light-dark(#171717,#f1f1f1);--soft:light-dark(#565656,#b9b9b9);--line:light-dark(#d9d9d9,#3a3a3a);--cell:light-dark(#ececec,#2a2a2a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p,figure,ol,ul{margin:0}
+h1{font-size:clamp(32px,4.4vw,50px);line-height:1.15;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.25;font-weight:800;text-wrap:balance}
+h3{font-size:17px;line-height:1.4;font-weight:700}
+p{max-width:42em;text-wrap:pretty}
+a{color:inherit;text-underline-offset:3px}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.in{max-width:1240px;margin:auto;display:grid;gap:clamp(18px,2.2vw,28px)}
+.in>*{grid-column:1/-1}
+.hero{background:var(--field);color:#fff}
+.alt{background:light-dark(#f4f4f4,#1c1c1c)}
+.lead{font-size:18px}
+.row{display:grid;gap:clamp(14px,2vw,28px);grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
+.three{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stackp{display:grid;gap:12px;align-content:start}
+figure{display:grid;gap:8px;align-content:start}
+figcaption{font-size:15px;line-height:1.5}
+.soft{color:var(--soft);font-size:15px}
+.hero .soft{color:#fff}
+.pic{position:relative;aspect-ratio:1;background:var(--cell);touch-action:none}
+.pic canvas,.pic svg{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
+.box{position:absolute;outline:3px solid var(--hot);box-shadow:0 0 0 5px #0009;cursor:grab;touch-action:none}
+.box.fixed{cursor:default}
+svg.sq{width:100%;aspect-ratio:1;display:block}
+svg text{font-family:inherit;font-weight:600}
+.map rect{cursor:pointer}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}
+.ctl label{display:flex;gap:12px;align-items:center;min-height:44px;font-variant-numeric:tabular-nums}
+.ctl b{min-width:2.2em}
+input[type=range]{width:180px;height:44px;accent-color:var(--knob,var(--mark));margin:0}
+.hero input[type=range]{--knob:var(--hot)}
+button{font:inherit;font-weight:700;min-height:44px;padding:6px 18px;border:0;border-radius:6px;background:var(--mark);color:var(--bg);cursor:pointer}
+.hero button{background:var(--hot);color:#111}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}.hero :focus-visible{outline-color:#fff}
+.num{font-variant-numeric:tabular-nums}
+.swatch{display:inline-block;width:22px;height:22px;border:1px solid #8888;vertical-align:-5px}
+.fit{display:grid;gap:14px}
+.fit div{display:grid;grid-template-columns:minmax(0,21em) minmax(0,1fr) 4.2em;gap:4px 18px;align-items:center}
+.fit i{position:relative;height:14px;background:var(--cell);display:block}
+.fit i::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);background:var(--mark);border-radius:0 4px 4px 0}
+.fit i::after{content:"";position:absolute;top:-5px;bottom:-5px;left:calc(var(--b) - 1.5px);width:3px;background:var(--ink)}
+.fit b{text-align:right;font-variant-numeric:tabular-nums}
+.steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:18px 34px}
+.steps li{position:relative;border-top:3px solid var(--mark);padding-top:10px;font-size:15px;line-height:1.6}
+.steps b{display:block;font-size:17px}
+.steps li+li::before{content:"";position:absolute;left:-23px;top:-8px;border-left:11px solid var(--mark);border-block:6.5px solid transparent}
+.foot{border-top:1px solid var(--line);font-size:15px;color:var(--soft)}
+@media(max-width:940px){.row{grid-template-columns:repeat(2,minmax(0,1fr))}.keep3{grid-template-columns:repeat(3,minmax(0,1fr))}.wide1{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){.fit div{grid-template-columns:minmax(0,1fr) 4.2em}.fit span{grid-column:1/-1}.three:not(.keep3){grid-template-columns:minmax(0,1fr)}.ctl label{width:100%}input[type=range]{flex:1;width:auto}.keep3{gap:10px}}
+
+@media(max-width:1210px){.steps li+li::before{display:none}}
+:root{--field:#1d3fbb;--deep:#10246d;--hot:#ffd84d;--mark:light-dark(#1d3fbb,#93a9ff)}
+.ent{position:relative;display:grid;gap:4px;font-size:15px}
+.ent div{position:relative;height:34px}
+.ent i{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding:0 10px;font-style:normal;white-space:nowrap;background:#fff;color:#10246d;font-weight:700;border-radius:4px;transition:left .2s,width .2s}
+.ent .mi{background:var(--hot);color:#111}
+.ent .out{position:absolute;top:4px;font-weight:700;white-space:nowrap}
+.pair{display:flex;gap:16px;align-items:center}.pick{display:inline-flex;gap:6px}.pick label{gap:0}.pick input{position:absolute;opacity:0}
+.pick span{display:block;width:44px;height:44px;border:1px solid #888;cursor:pointer}.pick input:checked+span{outline:4px solid var(--mark);outline-offset:2px}.pick input:focus-visible+span{box-shadow:0 0 0 9px var(--soft)}
+.ctl .pick label{width:auto}.pick{margin-right:14px}
+.eq{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);gap:clamp(8px,2vw,26px);max-width:960px}
+.op{align-self:center;font-size:clamp(22px,4vw,44px);font-weight:800;padding-bottom:50px}
+.grid{display:grid;gap:1px;aspect-ratio:1;max-width:250px}.grid i{background:var(--mark)}
+@media(prefers-reduced-motion:reduce){.ent i{transition:none}}
+
+@media(max-width:560px){.op{align-self:start;padding:7vw 0 0}}
+</style>
+</head>
+<body>
+<header class="band hero"><div class="in">
+<h1>CMIF: the MI of every shift in one go</h1>
+<p class="lead">When the images are aligned, each gray level of A always meets the same gray level of B, so the pair counts gather in a few cells. Drag the yellow frame on B, or use the sliders.</p>
+<div class="row">
+<figure><div class="pic"><canvas id="imgA" role="img" aria-label="Image A with the fixed template"></canvas><div id="tpl" class="box fixed"></div></div><figcaption><b>Image A</b><br>The yellow frame is the template; it stays fixed</figcaption></figure>
+<figure><div class="pic"><canvas id="imgB" role="img" aria-label="Image B with the movable search window"></canvas><div id="win" class="box"></div></div><figcaption><b>Image B</b><br>Same structure, completely different gray levels</figcaption></figure>
+<figure><svg id="hist" class="sq" role="img" aria-label="Joint histogram: pair counts for four bins of A and four bins of B"></svg><figcaption><b>Joint histogram</b><br>Gray level of A on the left, of B on top; each cell counts the pairs</figcaption></figure>
+<figure><svg id="map" class="sq map" role="img" aria-label="MI of each of the 81 shifts"></svg><figcaption><b>MI of every shift</b>, whiter is higher<br><span id="read" class="num"></span></figcaption></figure>
+</div>
+<div class="ctl"><label for="dx">Horizontal dx <input type="range" id="dx" min="-4" max="4" step="1" value="-3"><b id="dxv" class="num">−3</b></label><label for="dy">Vertical dy <input type="range" id="dy" min="-4" max="4" step="1" value="3"><b id="dyv" class="num">+3</b></label><button type="button" id="best">Go to the best shift</button></div>
+<div class="ent" id="ent"></div>
+<p>The two white bars are the entropies of A and B, the uncertainty of each image on its own. <b>Their overlap is the mutual information: MI = H(A) + H(B) − H(A, B)</b>. It says how much less uncertain B becomes once A is known.</p>
+</div></header>
+
+<section class="band"><div class="in">
+<h2>Fix one cell, get all shifts at once</h2>
+<p>The usual way is to count the whole histogram again after every step. CMIF turns this around: it looks at one histogram cell at a time and splits both images into masks that say “has this gray level” or “has not”. The cross-correlation of two masks is the count of that cell at <b>every shift</b>, and an FFT computes a cross-correlation in one go.</p>
+<p>The pair selected at the start is the outer ring in both images, so its count is highest at the aligned shift. Other pairs peak elsewhere, which is why all K² pairs are needed to get the MI.</p>
+<div class="ctl"><span class="pair"><span>Gray level of A</span><span class="pick" id="pickA"></span></span><span class="pair"><span>Gray level of B</span><span class="pick" id="pickB"></span></span></div>
+<div class="eq">
+<figure><div class="pic"><svg id="maskA" role="img" aria-label="Pixels of A with the selected gray level"></svg></div><figcaption>Mask of A</figcaption></figure><span class="op" aria-label="cross-correlation">⋆</span>
+<figure><div class="pic"><svg id="maskB" role="img" aria-label="Pixels of B with the selected gray level"></svg></div><figcaption>Mask of B</figcaption></figure><span class="op">=</span>
+<figure><svg id="cnt" class="sq map" role="img" aria-label="Count of the selected pair of gray levels at every shift"></svg><figcaption>Count of this pair, stronger color is more<br><span id="cntRead" class="num"></span></figcaption></figure>
+</div>
+<p class="soft" id="link"></p>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>Twice the bins, four times the inverse FFTs</h2>
+<div class="row three keep3">
+<figure><div class="grid" id="g4"></div><figcaption><b>4 bins (the demo above)</b><br>8 FFTs, 16 inverse FFTs</figcaption></figure>
+<figure><div class="grid" id="g16"></div><figcaption><b>16 bins (current default)</b><br>32 FFTs, 256 inverse FFTs<br>about 12 ms for a 1024² image</figcaption></figure>
+<figure><div class="grid" id="g32"></div><figcaption><b>32 bins</b><br>64 FFTs, 1024 inverse FFTs<br>about 44 ms for a 1024² image</figcaption></figure>
+</div>
+<p>Each small square is one histogram cell and costs one inverse FFT. That is why k-means first merges the 256 gray levels into a few bins. In return, the time does not depend on the search range: ±7 px takes as long as ±25 px.</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>The whole pipeline</h2>
+<ol class="steps"><li><b>Quantize</b>k-means puts A and B into K bins each</li><li><b>Split into masks</b>One per bin, 2K in total</li><li><b>FFT</b>All 2K masks go to the frequency domain</li><li><b>Multiply, go back</b>K² pairs give the histogram of every shift</li><li><b>Compute MI</b>One score per shift; take the highest</li></ol>
+</div></section>
+
+<section class="band alt"><div class="in">
+<h2>Best for noisy images whose gray levels relate in an unknown way</h2>
+<p>Measured share of trials that found the exact shift. The thin vertical line marks the best of the four methods MI, CMIF, CR and NGF.</p>
+<div class="fit" id="fit"></div>
+<div class="row two wide1"><div class="stackp"><h3>Good fit</h3><p>Cross-modality images with noise. It assumes the least about how the gray levels relate, and few bins make the statistics less sensitive to noise.</p></div><div class="stackp"><h3>Poor fit</h3><p>When speed matters most: at 1024² with a ±12 px search it takes 11.7 ms, against 0.92 ms for CR and 0.45 ms for NGF. For cross-modality images with uneven brightness, NGF is also the better choice.</p></div></div>
+</div></section>
+<footer class="band foot"><div class="in"><p>The interactive figures use synthetic 28×28 images and 4 bins. The page computes the numbers by direct summation, which gives the same result as the FFT. Measurements: 256² images, ±12 px search, 200 trials per row, CMIF with 16 bins; speed on an RTX 3080. The cross-modality images are a single T1/PD brain MRI pair.</p><p>Method by Öfverstedt, Lindblad and Sladoje: <a href="https://arxiv.org/abs/2106.14699">Fast computation of mutual information in the frequency domain with applications to global multimodal image alignment</a>.</p></div></footer>
+<script>
+{
+// Demo images: synthetic, N×N. The central T×T of A is the template; S×S shifts are searched on B.
+const N = 28, M = 4, T = 20, S = 9, TRUE = [2, -1];
+const range = n => [...Array(n).keys()];
+const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const gauss = r => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+const inside = (x, y, cx, cy, a, b) => ((x - cx) / a) ** 2 + ((y - cy) / b) ** 2 < 1;
+// 0 background, 1 outer ring, 2 body, 3 inner structures
+const label = (x, y) => inside(x, y, 11.5, 15.5, 2.7, 3.7) || (x >= 16 && x <= 18 && y >= 9 && y <= 12) ? 3 : inside(x, y, 14, 14, 7.4, 7.6) ? 2 : inside(x, y, 14, 14, 9.2, 9.4) ? 1 : 0;
+const makeImage = (level, [sx, sy], sigma, seed) => { const r = rng(seed); return range(N * N).map(i => { const x = i % N - sx, y = (i / N | 0) - sy; return Math.max(0, Math.min(255, Math.round(level(label(x, y), x) + sigma * gauss(r)))); }); };
+const mapShifts = f => range(S * S).map(i => f(i % S - M, (i / S | 0) - M));
+const argmax = v => v.indexOf(Math.max(...v));
+// Visits every pixel pair at the given shift
+const eachPair = (dx, dy, f) => { for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) f((y + M) * N + x + M, (y + M + dy) * N + x + M + dx, y * T + x); };
+// 1D k-means: returns the bin of each pixel and the center of each bin
+const kmeans = (img, K) => { const lo = Math.min(...img), hi = Math.max(...img); let c = range(K).map(k => lo + (hi - lo) * (k + .5) / K); const near = v => c.reduce((b, q, k) => Math.abs(v - q) < Math.abs(v - c[b]) ? k : b, 0); for (let it = 0; it < 20; it++) { const s = c.map(() => 0), n = c.map(() => 0); for (const v of img) { const k = near(v); s[k] += v; n[k]++; } c = c.map((q, k) => n[k] ? s[k] / n[k] : q); } return { bin: img.map(near), center: c }; };
+const $ = id => document.getElementById(id);
+const st = { dx: -3, dy: 3 };
+const gray = v => `rgb(${v},${v},${v})`;
+const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+// Draws an image with its real gray levels
+const drawGray = (id, img) => { const c = $(id), g = c.getContext('2d'); c.width = c.height = N; const d = g.createImageData(N, N); img.forEach((v, i) => d.data.set([v, v, v, 255], 4 * i)); g.putImageData(d, 0, 0); };
+// Draws values as a grid of cells; color(v) returns a CSS color
+const drawCells = (svg, vals, w, color, extra = () => '') => { svg.setAttribute('viewBox', `0 0 ${w} ${vals.length / w}`); svg.innerHTML = vals.map((v, i) => `<rect x="${i % w + .03}" y="${(i / w | 0) + .03}" width=".94" height=".94" style="fill:${color(v)}" ${extra(v, i)}/>`).join(''); };
+const mix = (p, hi, lo) => `color-mix(in oklab, ${hi} ${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%, ${lo})`;
+const onBand = p => mix(p, '#fff', 'var(--deep)');
+const onPage = p => mix(p, 'var(--mark)', 'var(--cell)');
+// Score map over the shifts: hover shows the value, a click moves to that shift
+const scoreMap = (svgId, readId, vals, color, fmt, onPick) => {
+    const svg = $(svgId), read = $(readId);
+    const say = i => { read.textContent = `dx ${signed(i % S - M)}, dy ${signed((i / S | 0) - M)}: ${fmt(vals[i])}`; };
+    const here = () => (st.dy + M) * S + st.dx + M;
+    drawCells(svg, vals, S, color, (v, i) => `data-i="${i}"`);
+    svg.insertAdjacentHTML('beforeend', '<rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:#000;stroke-width:.26"/><rect class="cur" width="1" height="1" pointer-events="none" style="fill:none;stroke:var(--hot);stroke-width:.15"/>');
+    svg.onpointermove = e => { if (e.target.dataset.i) say(+e.target.dataset.i); };
+    svg.onpointerleave = () => say(here());
+    if (onPick) svg.onclick = e => { if (e.target.dataset.i) { const i = +e.target.dataset.i; onPick(i % S - M, (i / S | 0) - M); } };
+    return () => { svg.querySelectorAll('.cur').forEach(r => { r.setAttribute('x', st.dx + M); r.setAttribute('y', st.dy + M); }); say(here()); };
+};
+const place = (el, dx, dy) => { el.style.cssText = `left:${(M + dx) / N * 100}%;top:${(M + dy) / N * 100}%;width:${T / N * 100}%;height:${T / N * 100}%`; };
+// Sliders, button and dragging the yellow frame all change the same shift
+const wire = (best, render) => {
+    const go = (dx, dy) => { const c = v => Math.max(-M, Math.min(M, v)); st.dx = c(dx); st.dy = c(dy); $('dx').value = st.dx; $('dy').value = st.dy; $('dxv').textContent = signed(st.dx); $('dyv').textContent = signed(st.dy); place($('win'), st.dx, st.dy); render(); };
+    $('dx').oninput = $('dy').oninput = () => go(+$('dx').value, +$('dy').value);
+    $('best').onclick = () => go(best % S - M, (best / S | 0) - M);
+    let from = null;
+    $('win').onpointerdown = e => { from = [e.clientX, e.clientY, st.dx, st.dy]; $('win').setPointerCapture(e.pointerId); e.preventDefault(); };
+    $('win').onpointermove = e => { if (!from) return; const u = $('win').parentNode.clientWidth / N; go(from[2] + Math.round((e.clientX - from[0]) / u), from[3] + Math.round((e.clientY - from[1]) / u)); };
+    $('win').onpointerup = $('win').onpointercancel = () => { from = null; };
+    place($('tpl'), 0, 0);
+    return go;
+};
+const drawFit = rows => { $('fit').innerHTML = rows.map(([name, v, best]) => `<div><span>${name}</span><i style="--v:${v}%;--b:${best}%"></i><b>${v}%</b></div>`).join(''); };
+const K = 4, P = T * T;
+const A = makeImage(l => [25, 215, 130, 70][l], [0, 0], 4, 1), B = makeImage(l => [35, 90, 225, 160][l], TRUE, 4, 2);
+const qa = kmeans(A, K), qb = kmeans(B, K);
+const entropy = v => v.reduce((s, c) => c ? s - c / P * Math.log2(c / P) : s, 0);
+// Joint histogram and MI (bits)
+const measure = (dx, dy) => { const h = Array(K * K).fill(0); eachPair(dx, dy, (i, j) => h[qa.bin[i] * K + qb.bin[j]]++); const ha = entropy(range(K).map(r => range(K).reduce((s, c) => s + h[r * K + c], 0))), hb = entropy(range(K).map(c => range(K).reduce((s, r) => s + h[r * K + c], 0))), hab = entropy(h); return { h, ha, hb, hab, mi: ha + hb - hab }; };
+const all = mapShifts(measure), mis = all.map(m => m.mi), top = Math.max(...mis);
+const bits = v => v.toFixed(2) + ' bits';
+drawGray('imgA', A); drawGray('imgB', B);
+let go = null, pa = 3, pb = 1, moveCnt = () => {};
+const moveMap = scoreMap('map', 'read', mis, v => onBand(v / top), bits, (x, y) => go(x, y));
+const drawHist = h => {
+    const c = 21, o = 15; $('hist').setAttribute('viewBox', '0 0 100 100');
+    $('hist').innerHTML = range(K).map(k => `<rect x="${o + k * c + .4}" y="4" width="${c - .8}" height="9" fill="${gray(Math.round(qb.center[k]))}"/><rect x="4" y="${o + k * c + .4}" width="9" height="${c - .8}" fill="${gray(Math.round(qa.center[k]))}"/>`).join('') + h.map((n, i) => { const x = o + (i % K) * c, y = o + (i / K | 0) * c, p = n / 140; return `<rect x="${x + .4}" y="${y + .4}" width="${c - .8}" height="${c - .8}" style="fill:${onBand(p)}"/><text x="${x + c / 2}" y="${y + c / 2 + 3}" font-size="8.5" text-anchor="middle" fill="${p > .42 ? '#111' : '#fff'}">${n}</text>`; }).join('');
+};
+const drawEntropy = m => {
+    const u = 100 / 3.9, left = m.hab - m.hb, w = v => (v * u).toFixed(2) + '%';
+    const mi = m.mi > .75 ? `<i class="mi" style="left:${w(left)};width:${w(m.mi)}">MI ${bits(m.mi)}</i>` : `<i class="mi" style="left:${w(left)};width:${w(m.mi)};padding:0"></i><span class="out" style="left:calc(${w(m.ha)} + 8px)">MI ${bits(m.mi)}</span>`;
+    $('ent').innerHTML = `<div><i style="left:0;width:${w(m.ha)}">H(A) ${m.ha.toFixed(2)}</i></div><div><i style="left:${w(left)};width:${w(m.hb)}">H(B) ${m.hb.toFixed(2)}</i></div><div>${mi}</div>`;
+};
+const render = () => {
+    const m = all[(st.dy + M) * S + st.dx + M]; drawHist(m.h); drawEntropy(m); moveMap(); moveCnt();
+    $('link').textContent = `The current shift is dx ${signed(st.dx)}, dy ${signed(st.dy)}. The framed cell on the right is ${m.h[pa * K + pb]}, the same number as in row ${pa + 1}, column ${pb + 1} of the joint histogram at the top.`;
+};
+const drawPair = () => {
+    drawCells($('maskA'), qa.bin.map((b, i) => { const x = i % N, y = i / N | 0; return b === pa && x >= M && x < M + T && y >= M && y < M + T ? 1 : 0; }), N, onPage); drawCells($('maskB'), qb.bin.map(b => b === pb ? 1 : 0), N, onPage);
+    const v = all.map(m => m.h[pa * K + pb]), hi = Math.max(1, ...v); moveCnt = scoreMap('cnt', 'cntRead', v, n => onPage(n / hi), n => n + (n === 1 ? ' pair' : ' pairs'), (x, y) => go(x, y)); render();
+};
+const picks = (id, q, now, set) => { $(id).innerHTML = q.center.map((c, k) => `<label><input type="radio" name="${id}" id="${id}${k}" aria-label="Gray level ${Math.round(c)}" ${k === now ? 'checked' : ''}><span style="background:${gray(Math.round(c))}"></span></label>`).join(''); q.center.forEach((_, k) => { $(id + k).onchange = () => { set(k); drawPair(); }; }); };
+picks('pickA', qa, pa, k => { pa = k; }); picks('pickB', qb, pb, k => { pb = k; });
+go = wire(argmax(mis), render); go(st.dx, st.dy); drawPair();
+for (const n of [4, 16, 32]) { $('g' + n).style.gridTemplateColumns = `repeat(${n},1fr)`; $('g' + n).innerHTML = '<i></i>'.repeat(n * n); }
+drawFit([['Same, inverted or remapped, low noise', 100, 100], ['Same contrast, uneven brightness', 99, 99], ['Same contrast, heavy noise', 85, 85], ['Cross-modality, clean', 98.5, 100], ['Cross-modality, uneven brightness', 47.5, 100], ['Cross-modality, noisy', 72.5, 72.5], ['Cross-modality, noisy, smoothed', 82, 95]]);
+}
+</script>
+</body>
+</html>
