@@ -10,7 +10,7 @@ cmake ..
 make -j$(nproc)
 ```
 
-The binaries are placed at `build/MutualInfoRegistration` and `build/CompareMethods`. CUDA architecture is set to `sm_86` in `CMakeLists.txt` — change `CMAKE_CUDA_ARCHITECTURES` if targeting a different GPU.
+The binaries are placed at `build/MutualInfoRegistration`, `build/CompareMethods` and `build/FuseScoreMaps`. CUDA architecture is set to `sm_86` in `CMakeLists.txt` — change `CMAKE_CUDA_ARCHITECTURES` if targeting a different GPU.
 
 ## Run
 
@@ -30,6 +30,14 @@ python3 benchmark.py
 python3 accuracy_test.py                 # GPU methods vs their CPU references
 ./build/CompareMethods                   # MI vs CMIF vs CR vs NGF: known-shift accuracy and warm throughput (run in the repo root)
 ```
+
+## Score map study
+
+```bash
+./build/FuseScoreMaps [imgA] [imgB] [search_rad] [cr_bins] [output_dir]   # defaults: test_img_mod1_1024.png test_img_mod2_1024.png 20 32 build/score_maps
+```
+
+Writes the CR and NGF score maps, their plain sum and the sum of both scaled to 0..1, as heat maps and CSV files.
 
 ## Architecture
 

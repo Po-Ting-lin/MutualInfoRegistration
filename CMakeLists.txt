@@ -19,7 +19,7 @@ find_package(OpenMP REQUIRED)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CUDA_STANDARD 17)
 
-# Registration methods, shared by both executables
+# Registration methods, shared by all executables
 add_library(RegistrationMethods STATIC
     MutualInfoSortBasedRegistration.cu
     MutualInfoSortBasedRegistration.h
@@ -37,6 +37,7 @@ add_library(RegistrationMethods STATIC
 
 add_executable(MutualInfoRegistration main.cpp)
 add_executable(CompareMethods compareMethods.cpp)
+add_executable(FuseScoreMaps fuseScoreMaps.cpp)
 
 # Enable Relocatable Device Code (Separable Compilation)
 set_target_properties(RegistrationMethods PROPERTIES
@@ -46,7 +47,7 @@ set_target_properties(RegistrationMethods PROPERTIES
 )
 
 # Compile Options: -G (device debug), -g (host debug)
-foreach(target RegistrationMethods MutualInfoRegistration CompareMethods)
+foreach(target RegistrationMethods MutualInfoRegistration CompareMethods FuseScoreMaps)
     target_compile_options(${target} PRIVATE
         $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CUDA>>:-G -g>
         $<$<AND:$<CONFIG:Debug>,$<COMPILE_LANGUAGE:CXX>>:-g>
@@ -63,3 +64,4 @@ target_include_directories(RegistrationMethods PUBLIC
 target_link_libraries(RegistrationMethods PUBLIC CUDA::cudart CUDA::cufft ${OpenCV_LIBS})
 target_link_libraries(MutualInfoRegistration PRIVATE RegistrationMethods)
 target_link_libraries(CompareMethods PRIVATE RegistrationMethods)
+target_link_libraries(FuseScoreMaps PRIVATE RegistrationMethods)
